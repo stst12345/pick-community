@@ -87,7 +87,7 @@ def main():
             check_true("JSON-LD WebApplication", "WebApplication" in ld_types, str(ld_types))
             check_true("JSON-LD FAQPage", "FAQPage" in ld_types)
             slots = page.eval_on_selector_all(".adsbygoogle[data-ad-slot]", "els => els.map(e => e.dataset.adSlot)")
-            check_true("광고 placeholder 3곳", all(s in slots for s in ["0000000001", "0000000002", "0000000003"]), str(slots))
+            check_true("광고 슬롯 3곳", all(s in slots for s in ["4749390953", "9646494416", "8199670470"]), str(slots))
             check("애드센스 게시자", page.evaluate("document.querySelector('.adsbygoogle').dataset.adClient"), "ca-pub-3132562341790872")
             check("피드 카드 28개", page.locator(".question-card").count(), 28)
             first = page.locator(".question-card").first
@@ -169,8 +169,8 @@ def main():
               return !!(sum.compareDocumentPosition(ad) & Node.DOCUMENT_POSITION_FOLLOWING)
                   && !!(ad.compareDocumentPosition(com) & Node.DOCUMENT_POSITION_FOLLOWING);
             }"""))
-            check("인아티클 슬롯 0000000002", page.get_attribute("#ad-mid .adsbygoogle", "data-ad-slot"), "0000000002")
-            check_true("중간 광고 placeholder 보임", "인아티클 광고 자리" in page.inner_text("#ad-mid"))
+            check("인아티클 슬롯 9646494416", page.get_attribute("#ad-mid .adsbygoogle", "data-ad-slot"), "9646494416")
+            check_true("중간 광고 활성화", "ads-enabled" in (page.get_attribute("#ad-mid", "class") or ""))
             check("상세 댓글 4개", page.locator("#detail-comments .comment-item").count(), 4)
             check_true("BEST 댓글 배지", page.locator("#detail-comments .best-badge").count() >= 1)
 

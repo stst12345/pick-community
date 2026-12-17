@@ -124,16 +124,16 @@ def main():
     required = [
         "/api/health", "/api/config", "/api/questions",
         "verify", "vote", "comments", "final/delete", "report", "like",
-        "ca-pub-3132562341790872", "0000000001", "0000000002", "0000000003",
+        "ca-pub-3132562341790872", "4749390953", "9646494416", "8199670470",
     ]
     for token in required:
         check_true(f"JS Functions에 {token}", token in api_src)
         check_true(f"local_server.py에 {token}", token in py_src)
     check_true("JS route questions/:id", r"\/api\/questions\/(\d+)" in api_src)
     check_true("JS route comments/:id", r"\/api\/comments\/(\d+)" in api_src)
-    check_true("JS Functions는 enabled:false placeholder 설정", "enabled: false" in api_src)
-    check_true("index.html은 enabled:false placeholder 설정", "enabled: false" in html_src)
-    check_true("index.html에 광고 슬롯 3개", all(f'data-ad-slot="{s}"' in html_src for s in ["0000000001", "0000000002", "0000000003"]))
+    check_true("JS Functions는 adsense enabled:true 실슬롯", "enabled: true" in api_src)
+    check_true("index.html은 adsense enabled:true 실슬롯", "enabled: true" in html_src)
+    check_true("index.html에 광고 슬롯 3개", all(f'data-ad-slot="{s}"' in html_src for s in ["4749390953", "9646494416", "8199670470"]))
     check_true("index.html에 Turnstile 컨테이너", 'id="create-turnstile"' in html_src)
     check_true("index.html에 허니팟", 'id="f-website"' in html_src)
     check_true("app.js ad request 가드", "function cfgSlotEnabled" in app_src and "function activateAd" in app_src)

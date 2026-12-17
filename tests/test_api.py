@@ -102,9 +102,9 @@ def main():
     check("health db ok", d.get("db"), "ok")
     s, d = c.call("/api/config")
     check("config adsense client", d["adsense"]["client"], "ca-pub-3132562341790872")
-    check("config top placeholder", d["adsense"]["slots"]["top"], "0000000001")
-    check("config mid placeholder", d["adsense"]["slots"]["mid"], "0000000002")
-    check("config bottom placeholder", d["adsense"]["slots"]["bottom"], "0000000003")
+    check("config top slot", d["adsense"]["slots"]["top"], "4749390953")
+    check("config mid slot", d["adsense"]["slots"]["mid"], "9646494416")
+    check("config bottom slot", d["adsense"]["slots"]["bottom"], "8199670470")
     check("config turnstile disabled locally", d["turnstileEnabled"], False)
     check("config 4 categories", len(d["categories"]), 4)
 
@@ -311,7 +311,7 @@ def main():
     s, raw, headers = c.call("/", raw=True)
     index = raw.decode("utf-8")
     check("홈 200", s, 200)
-    for slot in ("0000000001", "0000000002", "0000000003"):
+    for slot in ("4749390953", "9646494416", "8199670470"):
         check_true(f"홈에 광고 슬롯 {slot}", f'data-ad-slot="{slot}"' in index)
     check_true("애드센스 게시자 메타", 'ca-pub-3132562341790872' in index)
     check_true("JSON-LD WebApplication", '"@type": "WebApplication"' in index)

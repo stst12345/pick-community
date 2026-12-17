@@ -7,7 +7,12 @@
 - 예정 주소: **https://pick.1yeol.com**
 - 스택: 정적 프론트엔드 + **Cloudflare Pages Functions(Workers API)** + **Cloudflare D1(SQLite)** + **Cloudflare Turnstile** + Google AdSense(placeholder 3슬롯)
 - 서버비: **0원** (Cloudflare 무료 티어 전제, 상시 서버·별도 DB 없음)
-- **현재 상태: 로컬 개발·테스트 완료. GitHub/Cloudflare/D1/Turnstile/실제 애드센스 슬롯 발급·배포는 사용자 승인 후 진행.**
+- **현재 상태: 라이브 배포 완료 (2026-12-17 12:35 KST)** — https://pick.1yeol.com
+  - GitHub `stst12345/pick-community` (공개) → Cloudflare Pages `pick-community` (Git 자동 배포, production=main)
+  - Cloudflare D1 `pick-community-db` (`a2aec16e-e119-43c7-ab77-8f12f5d8fee3`) — schema+seed 적용(질문 28·투표 8,945·댓글 85·최종후기 26)
+  - Turnstile 위젯 `pick-community (pick.1yeol.com)` — 사이트 키는 `wrangler.toml [vars]`, 비밀 키는 Pages production secret
+  - 애드센스 실슬롯: 상단 `4749390953` · 인아티클 `9646494416` · 멀티플렉스 `8199670470`
+  - 서치콘솔 `sc-domain:1yeol.com`에 `https://pick.1yeol.com/sitemap.xml` 제출(30 URL 발견) 및 `/` 색인 생성 요청 완료
 
 ---
 
