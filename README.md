@@ -1,0 +1,269 @@
+# ⚖️ 픽! 결정소 — A vs B 커뮤니티 (pick.1yeol.com)
+
+> 고민은 1초, 대신 골라줘!  
+> 로그인 없이 A/B를 누르면 **실시간 퍼센트 막대 + 베스트 이유 댓글**이 바로 펼쳐지고, 질문자가 **✅ 최종 선택 후기**를 남기는 한국형 집단지성 결정 커뮤니티.
+
+- 작업 위치: `work/pick-community/`
+- 예정 주소: **https://pick.1yeol.com**
+- 스택: 정적 프론트엔드 + **Cloudflare Pages Functions(Workers API)** + **Cloudflare D1(SQLite)** + **Cloudflare Turnstile** + Google AdSense(placeholder 3슬롯)
+- 서버비: **0원** (Cloudflare 무료 티어 전제, 상시 서버·별도 DB 없음)
+- **현재 상태: 로컬 개발·테스트 완료. GitHub/Cloudflare/D1/Turnstile/실제 애드센스 슬롯 발급·배포는 사용자 승인 후 진행.**
+
+---
+
+## 1. 완성된 기능
+
+| 요구사항 | 구현 내용 |
+|---|---|
+| 실제 DB CRUD | 질문 등록·조회·수정·삭제(소프트 삭제), 투표, 댓글, 댓글 공감, 최종 후기 등록·수정·삭제, 질문/댓글 신고 — 모두 D1(SQLite) `schema.sql` + API 왕복 |
+| 로그인 없는 1초 참여 | 브라우저가 만든 익명 참여 키(`X-Voter-Id`, localStorage)만 사용. 회원가입·로그인·이메일 없음. 투표 유니크 제약으로 중복 방지 |
+| 투표 직후 피드백 | A/B 누르는 순간 선택 강조 + **퍼센트 막대 애니메이션 + 숫자 카운트업**, 베스트 이유 2개 + 질문자 최종 후기 미리보기 + 한 줄 이유 입력칸이 카드 안에 펼쳐짐 |
+| 질문 작성 3칸 폼 | ① 한 줄 질문(+카테고리) ② A/B 카드(이름 + 가격·핵심 조건 1줄) ③ 짧은 상황 메모 + **4자리 숫자 비밀번호** |
+| 질문자 도구 | 4자리 비밀번호로 확인 후 수정·삭제·**✅ 최종 선택 후기** 작성/수정/삭제. 비밀번호는 salt + SHA-256 해시로 저장하고 원문은 저장하지 않음 |
+| 스팸 방지 | Cloudflare Turnstile 연동 구조(질문 작성에 적용) + 금칙어·링크 필터 + 허니팟 + 연속 등록 제한 + 신고 버튼 |
+| 첫 화면 = VS 카드 피드 | 컴팩트 히어로 아래에 바로 VS 카드 피드. 데스크톱 1440×1000에서 첫 카드 전체가 첫 화면 안에 들어옴(테스트 검증) |
+| 카테고리 필터 | `전체` · `🛒 쇼핑·가전` · `💳 구독·요금제` · `🏠 자취·공간` · `🎁 선물·진로` + 인기순/최신순 |
+| 공유 | `공유` 버튼 → `/q/:id` 링크 클립보드 복사 + 토스트. `/q/:id`는 질문별 OG/Twitter 메타를 가진 공유 카드 HTML을 반환하고 사람은 `/?q=id` 상세 모달로 이동 |
+| SEO/GEO | `privacy.html`, `robots.txt`, `sitemap.xml`(질문 28개 URL 포함), `ads.txt`, `og-image.png`(1200×630), JSON-LD `WebApplication` + `FAQPage`, 화면 FAQ 6문항 |
+| 애드센스 3슬롯 분리 | 상단 디스플레이 `0000000001` · 투표 결과와 댓글 사이 인아티클 `0000000002` · 하단 멀티플렉스 `0000000003`, 모두 `ca-pub-3132562341790872` placeholder |
+| 씨앗 데이터 | 4개 카테고리 × 7개 = **질문 28개**, 초기 투표 **8,945표**, 이유 댓글 **85개**, 최종 후기 **26개** (`seed.sql`) |
+
+### 화면 흐름
+
+1. **피드 카드** — 질문, 상황 메모, A/B 카드(이름·조건), 참여자 수. 투표 전에는 결과를 숨겨 호기심을 유발.
+2. **A/B 클릭** — `POST /api/questions/:id/vote` → 카드 내부에 결과 막대·퍼센트·표수·베스트 이유·최종 후기·한 줄 이유 폼이 펼쳐짐.
+3. **전체 보기 상세 모달** — 큰 VS 결과, 질문자 최종 후기, **인아티클 광고 placeholder**, 베스트/최신 댓글, 댓글 공감·신고, 질문자 도구(비밀번호 잠금 해제 → 수정/삭제/최종 후기).
+4. **질문 올리기 모달** — 3단계 섹션(01 질문 / 02 A vs B / 03 상황·비밀번호), 서버 필드 오류 인라인 표시.
+5. **신고 모달** — 사유 선택 + 추가 설명, 질문/댓글 모두 가능, 동일 대상 중복 신고 409.
+
+---
+
+## 2. 파일 구성
+
+```
+work/pick-community/
+├─ public/                       # Cloudflare Pages 정적 출력 디렉터리
+│  ├─ index.html                 # 피드·모달·FAQ·JSON-LD·애드센스 3슬롯 placeholder
+│  ├─ style.css                  # 반응형 디자인 시스템 (모바일 390px 대응)
+│  ├─ app.js                     # 의존성 0 프론트엔드 앱
+│  ├─ privacy.html               # 개인정보처리방침 (AdSense·Turnstile·D1 고지)
+│  ├─ robots.txt / sitemap.xml   # SEO (질문별 /q/1..28 포함)
+│  ├─ ads.txt                    # google.com, pub-3132562341790872, DIRECT
+│  ├─ og-image.png               # 1200×630 공유 카드 이미지
+│  ├─ _headers / _redirects
+├─ functions/
+│  ├─ api/[[path]].js            # Cloudflare Pages Functions API (D1) — 프로덕션용
+│  └─ q/[id].js                  # 질문별 공유 카드 메타 + /?q=id 이동
+├─ schema.sql                    # D1/SQLite 스키마 (7개 테이블)
+├─ seed.sql                      # 씨앗 28문항 데이터 (생성 결과, 재적용 가능)
+├─ local_server.py               # 로컬 SQLite D1 에뮬레이션 + 동일 API 계약 서버
+├─ tools/build_seed.py           # seed.sql 생성기(구조화 데이터)
+├─ tools/make_og.py              # og-image.png 생성기
+├─ tests/test_api.py             # 로컬 API 왕복 테스트 142건
+├─ tests/test_ui.py              # Chromium UI 종단 테스트 85건 + 스크린샷
+├─ tests/test_functions_js.py    # Functions JS 문법·공통 헬퍼·라우트 패리티 검사
+├─ docs/seed-research.md         # web_search 3회 조사 메모와 씨앗 주제 표
+├─ wrangler.toml                 # Pages + D1 바인딩 설정 (database_id 교체 필요)
+└─ README.md
+```
+
+스크린샷:
+- **대표**: `attachments/2026-12-17/pick-community-preview.png` (투표 후 결과·베스트 이유가 펼쳐진 데스크톱 피드)
+- 부가: `work/pick-community/screenshots/01-desktop-voted.png`, `04-mobile-voted.png`
+
+---
+
+## 3. 로컬 실행 · 테스트
+
+```bash
+cd work/pick-community
+
+# 1) 로컬 서버 (SQLite D1 에뮬레이션, http://127.0.0.1:8788)
+python3 local_server.py --port 8788 --fresh
+
+# 2) API 왕복 테스트
+python3 tests/test_api.py
+
+# 3) Functions JS 정적/헬퍼 테스트
+python3 tests/test_functions_js.py
+
+# 4) 실제 Chromium UI 테스트 + 대표 스크린샷 생성
+LD_LIBRARY_PATH=/workspace/.libs/usr/lib/x86_64-linux-gnu python3 tests/test_ui.py
+```
+
+### 검증 결과 (2026-12-17)
+
+| 테스트 | 결과 | 범위 |
+|---|---:|---|
+| `tests/test_api.py` | **142 / 142 PASS** | health/config, 씨앗 28개·카테고리 7×4·정렬, 상세, 투표·중복 409, 댓글·금칙어·링크·연속 제한 429, 공감·중복, 신고·중복, 질문 검증·허니팟·비밀번호 해시, 연속 등록 3/10분 제한, 수정·최종 후기 저장/수정/삭제, 질문 삭제 후 피드/상세/투표 차단, 공유 페이지 OG 메타, 정적 파일·애드센스 3슬롯, Turnstile 게이트 |
+| `tests/test_ui.py` | **85 / 85 PASS** | 문서·SEO·JSON-LD·광고 placeholder 3곳, 첫 카드가 첫 화면 안에 통째로 표시, 1초 투표 후 71%/29% 막대·표수·베스트 이유·최종 후기 펼침, 새로고침 유지(중복 방지), 필터·정렬, 상세 모달·인아티클 광고 위치·댓글 공감·공유 클립보드·신고, 상세 댓글 작성, `/q/8` 공유 링크 진입, 3칸 질문 작성, 새로고침 후 4자리 비밀번호 잠금 해제·최종 후기·수정·삭제, 모바일 390px 오버플로 0·JS pageerror 0 |
+| `tests/test_functions_js.py` | **61 / 61 PASS** | Functions JS 문법(QuickJS), 공통 검증/금칙어/퍼센트/이스케이프 헬퍼, Python 로컬 서버와 엔드포인트·placeholder 패리티 |
+
+> **검증 범위의 정직한 한계**: 배포 승인 전이므로 실제 Cloudflare D1·Pages Functions·Turnstile 서버 검증·실제 AdSense 송출은 아직 실행하지 않았다. API 왕복은 `local_server.py`(동일 SQL·동일 응답 계약의 SQLite 에뮬레이션)로 검증했고, 프로덕션용 JS Functions는 QuickJS 문법·공통 헬퍼·라우트 패리티까지 검증했다. 배포 시 D1에서 `schema.sql`→`seed.sql`→`/api/health`→질문 1건 생성·투표 스모크 테스트를 반드시 확인해야 한다.
+
+---
+
+## 4. DB 스키마 (`schema.sql`)
+
+| 테이블 | 역할 | 주요 제약 |
+|---|---|---|
+| `questions` | 질문·A/B 카드·상황 메모·비밀번호 해시·상태 | `category IN (shopping, subscription, living, gift)`, `status IN (active, hidden, deleted)` |
+| `votes` | 투표 | `UNIQUE(question_id, voter_key)` — 질문당 1인 1표 |
+| `comments` | 한 줄 이유 댓글(선택 A/B) | `likes`, `is_hidden`, `author_nick`(기본 익명) |
+| `comment_likes` | 댓글 공감 | `PRIMARY KEY(comment_id, voter_key)` |
+| `final_reviews` | 질문자의 최종 선택 후기 | `question_id UNIQUE` (질문당 1개, upsert) |
+| `reports` | 신고 | 질문/댓글 각각 `reporter_key` 부분 유니크 인덱스로 중복 방지 |
+| `rate_events` | 연속 등록 제한 기록 | `(client_key, action, created_at)` 인덱스 |
+
+- 질문 작성: 10분에 3개 (`question`)
+- 댓글 작성: 1분에 3개 (`comment`)
+- 신고: 10분에 5건 (`report`)
+- `client_key` = SHA-256(접속 IP + 익명 참여 키) 앞 32자 — 원문 IP를 별도 저장하지 않음.
+
+### 씨앗 데이터
+
+- `tools/build_seed.py` → `seed.sql` 재생성. 28개 질문(7×4), 8,945표, 85댓글, 26최종후기.
+- 모든 INSERT는 `INSERT OR IGNORE` + 명시적 id라 `seed.sql`을 다시 실행해도 중복이 생기지 않는다(이미 운영 중인 사용자 글은 건드리지 않음).
+- 씨앗 질문은 `password_hash='seed-account-disabled'`로 공개 비밀번호 수정·삭제가 불가능하다.
+
+---
+
+## 5. API 계약 (`/api/*`)
+
+| METHOD | PATH | 설명 |
+|---|---|---|
+| GET | `/api/health` | DB 연결 확인 `{ok, db:"ok", runtime}` |
+| GET | `/api/config` | Turnstile 공개키·활성 여부, 애드센스 placeholder 설정, 카테고리 |
+| GET | `/api/questions?category=&sort=hot\|new&limit=` | 피드 목록 + 통계 + `topComments`(2개) + `finalReview` + `myVote` |
+| GET | `/api/questions/:id` | 상세 + 전체 댓글(`comments`) + `topComments` + 최종 후기 |
+| GET | `/api/questions/:id/comments?sort=best\|new` | 댓글 목록 |
+| POST | `/api/questions` | 질문 등록 (Turnstile·rate limit·허니팟·금칙어) → 201 `{id, question}` |
+| PUT | `/api/questions/:id` | 비밀번호 확인 후 질문 수정 |
+| DELETE | `/api/questions/:id` | 비밀번호 확인 후 소프트 삭제(`status=deleted`) |
+| POST | `/api/questions/:id/verify` | 질문자 4자리 비밀번호 확인 |
+| POST | `/api/questions/:id/vote` | 투표 `{choice:"A"\|"B"}` → 201. 중복 시 409 `already_voted` + 현재 결과 |
+| POST | `/api/questions/:id/comments` | 한 줄 이유 댓글 `{body, choice?}` |
+| POST | `/api/questions/:id/final` | 최종 후기 upsert `{choice, body, password}` |
+| POST | `/api/questions/:id/final/delete` | 최종 후기 삭제 `{password}` (DELETE body 이슈 회피) |
+| POST | `/api/questions/:id/report` | 질문 신고 `{reason, detail?}` |
+| POST | `/api/comments/:id/like` | 댓글 공감 (중복 409) |
+| POST | `/api/comments/:id/report` | 댓글 신고 (중복 409) |
+
+공통: JSON 응답, `X-Voter-Id` 헤더(익명 참여 키, `[A-Za-z0-9_-]{8,64}`), 오류 `{ok:false, error, message, fields?}`.
+HTTP 상태: 400 검증/금칙어/Turnstile, 403 비밀번호 불일치, 404 없음/삭제됨, 409 중복, 429 연속 제한.
+
+---
+
+## 6. 스팸 방지 설계
+
+- **Cloudflare Turnstile (질문 작성)**: 위젯 컨테이너 `#create-turnstile`. `/api/config`가 `TURNSTILE_SITE_KEY`를 내려주면 프론트가 explicit 위젯을 렌더링하고, 서버(Pages Function)는 `TURNSTILE_SECRET_KEY`로 `siteverify` 검증한다. 로컬은 키가 없으면 자동 비활성(`turnstileEnabled:false`), 비밀키가 설정된 상태에서 토큰이 없으면 400 `turnstile_failed`(테스트 검증).
+  - 1초 참여가 핵심인 댓글은 Turnstile 챌린지를 붙이지 않고, **금칙어·링크 필터 + 1분 3개 제한 + 신고**로 막는다. (질문 작성은 10분 3개 제한)
+- **금칙어·링크 필터**: 욕설·도박·불법대출·성인광고 단어 + `http(s)://`, `www.`, `t.me/`, `open.kakao.com`, 카톡/텔레그램 문의 패턴. 질문·선택지·상황 메모·댓글·최종 후기·신고 설명에 공통 적용.
+- **허니팟**: 작성 폼의 숨김 `website` 필드에 값이 있으면 400 `spam`.
+- **연속 등록 제한**: `rate_events` 테이블 기반, IP+참여키 해시 단위.
+- **신고**: 질문·댓글 모두 신고 모달, 사유 4종 + 상세 200자, 동일 대상 중복 신고 409.
+- **비밀번호**: 4자리 숫자 검증, 랜덤 16-hex salt + SHA-256. 평문 저장·응답 노출 없음.
+
+---
+
+## 7. 애드센스 3슬롯 placeholder
+
+게시자: `ca-pub-3132562341790872` · `public/ads.txt` 포함.
+
+| 위치 | DOM | 형식 | placeholder 슬롯 |
+|---|---|---|---|
+| 상단 디스플레이 | `#ad-top` (피드 상단) | `data-ad-format="auto"`, `data-full-width-responsive="true"` | `0000000001` |
+| 인아티클 | `#ad-mid` (**상세 모달의 투표 결과와 댓글 사이**) | `data-ad-format="fluid"`, `data-ad-layout="in-article"` | `0000000002` |
+| 하단 멀티플렉스 | `#ad-bottom` (피드 아래) | `data-ad-format="autorelaxed"` | `0000000003` |
+
+- `window.PICK_CONFIG.adsense.enabled`가 `false`이고 슬롯이 `000000000X`인 동안에는 **ad request를 전혀 보내지 않고**(`app.js`의 `cfgSlotEnabled` 가드) 점선 placeholder만 표시한다. 잘못된/미발급 슬롯으로 요청해 광고가 0% 송출되던 이전 사례를 피하려는 구조.
+- 실슬롯 발급 후 `public/index.html`의 `window.PICK_CONFIG.adsense`에서 `enabled: true`와 발급된 3개 슬롯 ID만 교체하면 된다. 로더 스크립트(`adsbygoogle.js?client=ca-pub-3132562341790872`)는 이미 포함되어 있다.
+- `index.html`의 `<ins class="adsbygoogle">` 3개는 처음부터 DOM에 존재하며, 인아티클 광고는 상세 모달을 처음 열 때 활성화된다.
+
+---
+
+## 8. SEO / GEO
+
+- `<title>`, meta description, keywords, canonical `https://pick.1yeol.com/`, OG/Twitter 카드(`og-image.png` 1200×630).
+- JSON-LD `@graph`: `WebApplication` + `FAQPage`(화면 FAQ 6문항과 동일 내용).
+- 질문별 공유 페이지 `/q/:id`: `functions/q/[id].js`가 D1에서 질문을 읽어 `og:title`·`og:description`(A/B 이름·조건·투표 수)·`og:url`·`canonical`을 질문별로 생성하고, 사람은 `/?q=id`로 즉시 이동시켜 상세 모달을 연다.
+- `sitemap.xml`: 홈·개인정보처리방침·`/q/1..28` 총 30개 URL.
+- `robots.txt`: `/api/` 크롤링 차단, sitemap 명시.
+- `privacy.html`: 쿠키·Google AdSense 맞춤광고 고지 및 거부 링크, Cloudflare 처리위탁, 4자리 비밀번호 해시, 익명 참여 키, 보관기간, 이용자 권리.
+
+---
+
+## 9. 배포 절차 (승인 후 — 아직 실행 안 함)
+
+### 9-1. Cloudflare D1
+
+```bash
+cd work/pick-community
+npx wrangler d1 create pick-community-db
+# 출력된 database_id를 wrangler.toml의 REPLACE_WITH_D1_DATABASE_ID에 교체
+
+npx wrangler d1 execute pick-community-db --remote --file schema.sql
+npx wrangler d1 execute pick-community-db --remote --file seed.sql
+```
+
+### 9-2. Cloudflare Turnstile
+
+1. Cloudflare Dashboard → Turnstile → 사이트 추가 (`pick.1yeol.com`, `pick-community.pages.dev`).
+2. Pages 프로젝트 환경변수(Production):
+   - `TURNSTILE_SITE_KEY` = 위젯 사이트 키 (공개)
+   - `TURNSTILE_SECRET_KEY` = 비밀 키 (Secret으로 저장)
+3. 로컬은 키가 없으면 자동 비활성, 배포 후 `/api/config`의 `turnstileEnabled:true` 확인.
+
+### 9-3. GitHub → Cloudflare Pages
+
+```bash
+gh repo create stst12345/pick-community --public --source=. --remote=origin --push
+```
+
+Cloudflare Pages 프로젝트 생성:
+- Framework preset: **None**
+- Build command: 없음 (정적 파일 그대로)
+- Build output directory: **`public`**
+- Functions directory: 루트의 `functions` 자동 인식 (`wrangler.toml`의 `pages_build_output_dir = "public"`)
+- D1 binding: `DB` → `pick-community-db` (Production·Preview 모두)
+- 환경변수: `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`
+
+### 9-4. 도메인 연결
+
+- Cloudflare `1yeol.com` DNS에 `pick` CNAME → `<project>.pages.dev` (Proxied)
+- Pages Custom domain에 `pick.1yeol.com` 추가 → SSL 활성 → `https://pick.1yeol.com/` HTTP 200 확인.
+
+### 9-5. 애드센스 실슬롯 발급
+
+1. AdSense → 광고 → 광고 단위에서 3종 발급: 디스플레이(반응형), 인아티클, 멀티플렉스.
+2. `public/index.html`의 `window.PICK_CONFIG.adsense`에 3개 ID 입력 + `enabled: true`.
+3. 배포 후 3곳에서 광고 요청·송출 확인. (placeholder 상태에서는 요청 없음)
+
+### 9-6. 배포 후 스모크 체크
+
+```bash
+curl -i https://pick.1yeol.com/api/health
+curl -s "https://pick.1yeol.com/api/questions" | head
+# 브라우저: 질문 1건 작성 → 새로고침 → 비밀번호로 수정 → 투표 → 댓글 → 최종 후기 → 삭제
+# Google Search Console: pick.1yeol.com 속성 추가 + sitemap.xml 제출
+```
+
+---
+
+## 10. 승인 요청 시 함께 볼 항목
+
+- 예정 도메인: `pick.1yeol.com`, GitHub 저장소 이름 예시 `stst12345/pick-community`
+- 예상 비용: Cloudflare Pages/Workers/D1/Turnstile 무료 한도 내 **0원** (D1 무료: 일일 읽기 500만 행·쓰기 10만 행 수준, 이 서비스 규모에서 충분)
+- 발급 필요한 것: Cloudflare D1 database_id, Turnstile site/secret key, AdSense 광고 단위 3개 ID
+- 배포 후 사용자가 해야 할 일: 없음 (Search Console·AdSense 연결까지 대행 가능). 단, AdSense 실광고 송출 확인은 승인·전파 시간이 필요할 수 있음.
+
+---
+
+## 11. 알려진 한계 / 후속 아이디어
+
+- 실제 D1 원격 실행·Turnstile 실키 검증·AdSense 송출은 **승인 후 배포 시점에** 확인해야 한다(현재는 로컬 SQLite 에뮬레이션 + JS 문법/헬퍼 테스트).
+- 질문 비밀번호를 잊으면 질문자 본인이 수정·삭제할 수 없다(운영자 DB에서만 처리). 비밀번호 재설정용 이메일을 받지 않는 것은 개인정보 최소화 설계의 결과.
+- 4자리 비밀번호는 질문 단위 소유권 확인용이며 계정 비밀번호가 아니다. 운영 규모가 커지면 무차별 대입 방지(시도 제한) 또는 6자리 확대를 고려할 수 있다.
+- 신고는 접수·중복 방지·DB 저장까지 구현되어 있고, 운영자 검토 UI(숨김/삭제 처리)는 아직 없다. 초기 운영에서는 `reports` 테이블 조회 + D1 쿼리로 처리한다.
+- 씨앗 질문 28개는 2026-12-17 커뮤니티 논의 주제를 바탕으로 새로 쓴 예시이며, 실제 커뮤니티 글 인용·복제가 아니다. 출처 링크는 `docs/seed-research.md`.
+- 모바일·데스크톱 모두 의존성 0, 빌드 단계 없음. 이미지 최적화는 `og-image.png` 하나뿐.
