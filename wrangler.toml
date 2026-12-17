@@ -7,3 +7,6 @@ pages_build_output_dir = "public"
 binding = "DB"
 database_name = "pick-community-db"
 database_id = "a2aec16e-e119-43c7-ab77-8f12f5d8fee3"
+
+[vars]
+TURNSTILE_SITE_KEY = "0x4AAAAAAGzpZzDrEwXcq9GQ"
