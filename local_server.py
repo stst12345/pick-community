@@ -42,6 +42,7 @@ CATEGORY_LABELS = {
     "subscription": "💳 구독·요금제",
     "living": "🏠 자취·공간",
     "gift": "🎁 선물·진로",
+    "relations": "💞 연애·친구·가족",
 }
 CATEGORY_KEYS = tuple(CATEGORY_LABELS)
 REASONS = ("spam", "abuse", "false", "other")

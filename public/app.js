@@ -7,6 +7,7 @@
     subscription: '💳 구독·요금제',
     living: '🏠 자취·공간',
     gift: '🎁 선물·진로',
+    relations: '💞 연애·친구·가족',
   };
   const REASON_LABELS = { spam: '스팸·광고', abuse: '욕설·비하', false: '허위·중복', other: '기타' };
 
@@ -230,7 +231,7 @@
     state.stats = res.data.stats || state.stats;
     syncVotesFromQuestions();
     if (state.category === 'all') {
-      const counts = { shopping: 0, subscription: 0, living: 0, gift: 0 };
+      const counts = { shopping: 0, subscription: 0, living: 0, gift: 0, relations: 0 };
       state.questions.forEach((q) => { if (counts[q.category] !== undefined) counts[q.category] += 1; });
       state.categoryCounts = counts;
     }

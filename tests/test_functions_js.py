@@ -68,7 +68,7 @@ def main():
     print("\n[2. Functions 공통 검증 헬퍼]")
     fctx = quickjs.Context()
     fn_src = re.sub(r"^export\s+", "", api_src, flags=re.M)
-    wrapped = "(function(){\n" + fn_src + "\nreturn { pct, cleanLine, cleanMemo, textIsBanned, validVoter, validateQuestionPayload, validateComment, categoryLabel, passwordMatches, constantTimeEqual, parseCookies, likeTerm, adminConfigured };\n})()"
+    wrapped = "(function(){\n" + fn_src + "\nreturn { pct, cleanLine, cleanMemo, textIsBanned, validVoter, validateQuestionPayload, validateComment, categoryLabel, CATEGORY_KEYS, CATEGORY_LABELS, passwordMatches, constantTimeEqual, parseCookies, likeTerm, adminConfigured };\n})()"
     try:
         fctx.eval("var P = " + wrapped + ";")
         check("pct(313,128)", parse_json(jsval(fctx, "P.pct(313,128)")), [71, 29])
@@ -83,6 +83,8 @@ def main():
         check("voter UUID 허용", jsval(fctx, "P.validVoter('123e4567-e89b-12d3-a456-426614174000')"), '"123e4567-e89b-12d3-a456-426614174000"')
         check("voter 짧은 값 거부", jsval(fctx, "P.validVoter('short')"), "null")
         check("카테고리 라벨", jsval(fctx, "P.categoryLabel('subscription')"), '"💳 구독·요금제"')
+        check("카테고리 라벨 relations", jsval(fctx, "P.categoryLabel('relations')"), '"💞 연애·친구·가족"')
+        check("카테고리 키 5개", jsval(fctx, "P.CATEGORY_KEYS.length"), "5")
         valid_payload = {
             "question": "커피머신 살까? 카페 갈까?",
             "category": "shopping",
@@ -153,7 +155,19 @@ def main():
     check_true("app.js 클립보드 공유", "navigator.clipboard" in app_src and "/q/${id}" in app_src)
     check_true("privacy.html AdSense·Turnstile 고지", "AdSense" in (ROOT / "public/privacy.html").read_text(encoding="utf-8") and "Turnstile" in (ROOT / "public/privacy.html").read_text(encoding="utf-8"))
     check_true("wrangler.toml D1 binding DB", 'binding = "DB"' in (ROOT / "wrangler.toml").read_text(encoding="utf-8"))
-    check_true("seed.sql 질문 28개", sum(1 for line in (ROOT / "seed.sql").read_text(encoding="utf-8").splitlines() if line.startswith("INSERT OR IGNORE INTO questions")) == 28)
+    check_true("seed.sql 질문 58개", sum(1 for line in (ROOT / "seed.sql").read_text(encoding="utf-8").splitlines() if line.startswith("INSERT OR IGNORE INTO questions")) == 58)
+    rel_sql = (ROOT / "seed_relations.sql").read_text(encoding="utf-8")
+    check_true("seed_relations.sql 질문 30개", sum(1 for line in rel_sql.splitlines() if line.startswith("INSERT OR IGNORE INTO questions")) == 30)
+    rel_q_ids = [int(m.group(1)) for m in re.finditer(r"INSERT OR IGNORE INTO questions .*?VALUES \((\d+), ", rel_sql)]
+    check_true("seed_relations.sql은 질문 id 29~58만", rel_q_ids == list(range(29, 59)), str(rel_q_ids[:3]))
+    check_true("JS Functions에 relations", "relations: '💞 연애·친구·가족'" in api_src)
+    check_true("local_server.py에 relations", '"relations": "💞 연애·친구·가족"' in py_src)
+    check_true("app.js에 relations 라벨", "relations: '💞 연애·친구·가족'" in app_src)
+    check_true("index.html에 relations 필터 칩", 'data-category="relations"' in html_src)
+    check_true("index.html에 relations 작성 선택지", 'name="category" value="relations"' in html_src)
+    check_true("style.css에 relations 배지", ".cat-badge.relations" in (ROOT / "public/style.css").read_text(encoding="utf-8"))
+    check_true("schema.sql CHECK에 relations", "'relations'" in (ROOT / "schema.sql").read_text(encoding="utf-8"))
+    check_true("sitemap.xml 60 URL", (ROOT / "public/sitemap.xml").read_text(encoding="utf-8").count("<url>") == 60)
 
     print("\n[5. 관리자(/admin) 라우트 · 보안 패리티]")
     admin_routes = [

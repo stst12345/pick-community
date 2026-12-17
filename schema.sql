@@ -5,7 +5,7 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS questions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   question TEXT NOT NULL,
-  category TEXT NOT NULL CHECK (category IN ('shopping', 'subscription', 'living', 'gift')),
+  category TEXT NOT NULL CHECK (category IN ('shopping', 'subscription', 'living', 'gift', 'relations')),
   option_a_name TEXT NOT NULL,
   option_a_detail TEXT NOT NULL DEFAULT '',
   option_b_name TEXT NOT NULL,

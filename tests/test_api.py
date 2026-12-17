@@ -125,23 +125,24 @@ def main():
     check("config mid slot", d["adsense"]["slots"]["mid"], "9646494416")
     check("config bottom slot", d["adsense"]["slots"]["bottom"], "8199670470")
     check("config turnstile disabled locally", d["turnstileEnabled"], False)
-    check("config 4 categories", len(d["categories"]), 4)
+    check("config 5 categories", len(d["categories"]), 5)
+    check("config 마지막 카테고리 relations", (d["categories"][-1]["key"], d["categories"][-1]["label"]), ("relations", "💞 연애·친구·가족"))
 
     print("\n[2. 씨앗 피드 · 카테고리 · 정렬]")
     s, d = c.call("/api/questions")
     check("목록 200", s, 200)
-    check("씨앗 질문 28개", len(d["questions"]), 28)
-    check("통계 질문 28", d["stats"]["questionCount"], 28)
-    check("통계 투표 8945", d["stats"]["voteCount"], 8945)
-    check("통계 댓글 85", d["stats"]["commentCount"], 85)
+    check("씨앗 질문 58개", len(d["questions"]), 58)
+    check("통계 질문 58", d["stats"]["questionCount"], 58)
+    check("통계 투표 17899", d["stats"]["voteCount"], 17899)
+    check("통계 댓글 177", d["stats"]["commentCount"], 177)
     check("인기순 1위 = 알뜰폰 질문(id 8)", d["questions"][0]["id"], 8)
     check_true("모든 질문 초기 투표 200~500표", all(200 <= q["totalVotes"] <= 500 for q in d["questions"]),
                f"min={min(q['totalVotes'] for q in d['questions'])} max={max(q['totalVotes'] for q in d['questions'])}")
     check_true("모든 질문 댓글 2개 이상", all(q["commentCount"] >= 2 for q in d["questions"]))
-    check_true("최종 후기 있는 씨앗 26개", sum(1 for q in d["questions"] if q["finalReview"]) == 26)
+    check_true("최종 후기 있는 씨앗 51개", sum(1 for q in d["questions"] if q["finalReview"]) == 51)
     check_true("퍼센트 합 100", all(q["pctA"] + q["pctB"] == 100 for q in d["questions"]))
     check_true("카테고리 라벨 포함", all(q["categoryLabel"] for q in d["questions"]))
-    for cat, expected in [("shopping", 7), ("subscription", 7), ("living", 7), ("gift", 7)]:
+    for cat, expected in [("shopping", 7), ("subscription", 7), ("living", 7), ("gift", 7), ("relations", 30)]:
         s, fd = c.call(f"/api/questions?category={cat}")
         check(f"카테고리 {cat} = {expected}", len(fd["questions"]), expected)
         check_true(f"카테고리 {cat} 전부 일치", all(q["category"] == cat for q in fd["questions"]))
@@ -149,7 +150,7 @@ def main():
     check("잘못된 카테고리 400", s, 400)
     s, nd = c.call("/api/questions?sort=new&limit=5")
     check("최신순 5개", len(nd["questions"]), 5)
-    check("최신순 첫 질문 id 1", nd["questions"][0]["id"], 1)
+    check("최신순 첫 질문 id 29 (연애·친구·가족 신규)", nd["questions"][0]["id"], 29)
     check_true("최신순 날짜 내림차순", all(
         nd["questions"][i]["createdAt"] >= nd["questions"][i + 1]["createdAt"] for i in range(4)))
 
@@ -248,7 +249,7 @@ def main():
     s, d = c.call("/api/questions", "POST", VALID_Q, voter=V("author1"))
     check("질문 작성 201", s, 201)
     new_id = d["id"]
-    check("새 질문 id 29", new_id, 29)
+    check("새 질문 id 59", new_id, 59)
     check("새 질문 초기 투표 0", d["question"]["totalVotes"], 0)
     check("새 질문 초기 50/50", (d["question"]["pctA"], d["question"]["pctB"]), (50, 50))
     check_true("비밀번호 해시 미노출", "password" not in d["question"] and "passwordHash" not in d["question"])
@@ -304,7 +305,7 @@ def main():
     check("삭제 질문 상세 404", s, 404)
     s, d = c.call("/api/questions")
     check_true("삭제 질문 피드에서 제외", all(q["id"] != new_id for q in d["questions"]))
-    check("삭제 후 질문 수 30 (28+2)", d["stats"]["questionCount"], 30)
+    check("삭제 후 질문 수 60 (58+2)", d["stats"]["questionCount"], 60)
     s, d = c.call(f"/api/questions/{new_id}/vote", "POST", {"choice": "A"}, voter=V("vote10"))
     check("삭제 질문 투표 404", s, 404)
     # 정리: 두 번째·세 번째 테스트 질문도 삭제해 씨앗 상태로 되돌린다
@@ -313,7 +314,7 @@ def main():
     # 세 번째 질문 id로도 삭제
     s, fd = c.call("/api/questions?sort=new&limit=5")
     for q in fd["questions"]:
-        if q["id"] not in range(1, 29):
+        if q["id"] not in range(1, 59):
             c.call(f"/api/questions/{q['id']}", "DELETE", {"password": "1234"}, voter=V("author1"))
 
     print("\n[9. 공유 페이지 · 정적 파일 · SEO]")
@@ -340,7 +341,8 @@ def main():
     check_true("robots sitemap", "Sitemap: https://pick.1yeol.com/sitemap.xml" in raw.decode())
     s, raw, _ = c.call("/sitemap.xml", raw=True)
     sm = raw.decode()
-    check_true("sitemap 28 질문 URL", all(f"https://pick.1yeol.com/q/{i}" in sm for i in range(1, 29)))
+    check_true("sitemap 58 질문 URL", all(f"https://pick.1yeol.com/q/{i}" in sm for i in range(1, 59)))
+    check("sitemap URL 60개", sm.count("<url>"), 60)
     s, raw, _ = c.call("/ads.txt", raw=True)
     check("ads.txt 내용", raw.decode().strip(), "google.com, pub-3132562341790872, DIRECT, f08c47fec0942fa0")
     s, raw, _ = c.call("/privacy", raw=True)
@@ -395,11 +397,11 @@ def main():
     check("me authenticated", d.get("authenticated"), True)
     s, d = c3.call("/api/admin/overview")
     check("overview 200", s, 200)
-    check("overview 질문 28", d["stats"]["questionCount"], 28)
-    check("overview 공개 질문 28", d["stats"]["activeQuestionCount"], 28)
-    check("overview 투표 8945", d["stats"]["voteCount"], 8945)
-    check("overview 댓글 85", d["stats"]["commentCount"], 85)
-    check("overview 최종후기 26", d["stats"]["finalCount"], 26)
+    check("overview 질문 58", d["stats"]["questionCount"], 58)
+    check("overview 공개 질문 58", d["stats"]["activeQuestionCount"], 58)
+    check("overview 투표 17899", d["stats"]["voteCount"], 17899)
+    check("overview 댓글 177", d["stats"]["commentCount"], 177)
+    check("overview 최종후기 51", d["stats"]["finalCount"], 51)
     check("overview 미처리 신고 0", d["stats"]["openReportCount"], 0)
 
     print("\n[12. 신고 목록 · 처리(숨김/삭제/무시)]")
@@ -448,7 +450,7 @@ def main():
 
     print("\n[13. 질문 숨김 · 복구 · 삭제]")
     s, d = c3.call("/api/admin/questions")
-    check("질문 관리 28건", len(d["questions"]), 28)
+    check("질문 관리 58건", len(d["questions"]), 58)
     check_true("질문 관리에 상태 포함", all(q["status"] in ("active", "hidden", "deleted") for q in d["questions"]))
     s, d = c3.call("/api/admin/questions?search=" + urllib.parse.quote("알뜰폰"))
     check_true("질문 검색 결과 있음", len(d["questions"]) >= 1, str(len(d["questions"])))
@@ -480,10 +482,10 @@ def main():
 
     print("\n[14. 댓글 목록 · 숨김 · 복구 · 삭제]")
     s, d = c3.call("/api/admin/comments")
-    check("댓글 관리 전체 85건", len(d["comments"]), 60)
-    check("댓글 관리 총 건수 85", d["total"], 85)
+    check("댓글 관리 전체 60건 표시", len(d["comments"]), 60)
+    check("댓글 관리 총 건수 177", d["total"], 177)
     s, d = c3.call("/api/admin/comments?limit=200")
-    check("limit=200 이면 85건 전부", len(d["comments"]), 85)
+    check("limit=200 이면 177건 전부", len(d["comments"]), 177)
     check_true("댓글 관리에 질문 제목 포함", all(c["question"] for c in d["comments"]))
     s, d = c3.call("/api/admin/comments?search=" + urllib.parse.quote("알뜰폰"))
     check_true("댓글 검색 동작", isinstance(d["comments"], list))
@@ -500,7 +502,7 @@ def main():
     s, d = c3.call("/api/admin/comments/2/hide", "POST", {})
     check("삭제된 댓글 조작 404", s, 404)
     s, d = c3.call("/api/admin/comments?limit=200")
-    check("댓글 삭제 후 84건", len(d["comments"]), 84)
+    check("댓글 삭제 후 176건", len(d["comments"]), 176)
 
     print("\n[15. 로그아웃 · 미설정 서버]")
     s, d = c3.call("/api/admin/logout", "POST", {})

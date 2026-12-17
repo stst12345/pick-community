@@ -9,10 +9,10 @@
 - 서버비: **0원** (Cloudflare 무료 티어 전제, 상시 서버·별도 DB 없음)
 - **현재 상태: 라이브 배포 완료 (2026-12-17 12:35 KST)** — https://pick.1yeol.com
   - GitHub `stst12345/pick-community` (공개) → Cloudflare Pages `pick-community` (Git 자동 배포, production=main)
-  - Cloudflare D1 `pick-community-db` (`a2aec16e-e119-43c7-ab77-8f12f5d8fee3`) — schema+seed 적용(질문 28·투표 8,945·댓글 85·최종후기 26)
+  - Cloudflare D1 `pick-community-db` (`a2aec16e-e119-43c7-ab77-8f12f5d8fee3`) — schema+seed 적용 후 2026-12-17 13시 `migrate_relations.sql`·`seed_relations.sql` 추가 적용(질문 58·투표 17,899·댓글 177·최종후기 51)
   - Turnstile 위젯 `pick-community (pick.1yeol.com)` — 사이트 키는 `wrangler.toml [vars]`, 비밀 키는 Pages production secret
   - 애드센스 실슬롯: 상단 `4749390953` · 인아티클 `9646494416` · 멀티플렉스 `8199670470`
-  - 서치콘솔 `sc-domain:1yeol.com`에 `https://pick.1yeol.com/sitemap.xml` 제출(30 URL 발견) 및 `/` 색인 생성 요청 완료
+  - 서치콘솔 `sc-domain:1yeol.com`에 `https://pick.1yeol.com/sitemap.xml` 제출(30 URL 발견) 및 `/` 색인 생성 요청 완료 (2026-12-17 13시 연애·친구·가족 30개 추가로 sitemap 60 URL)
 
 ---
 
@@ -27,11 +27,11 @@
 | 질문자 도구 | 4자리 비밀번호로 확인 후 수정·삭제·**✅ 최종 선택 후기** 작성/수정/삭제. 비밀번호는 salt + SHA-256 해시로 저장하고 원문은 저장하지 않음 |
 | 스팸 방지 | Cloudflare Turnstile 연동 구조(질문 작성에 적용) + 금칙어·링크 필터 + 허니팟 + 연속 등록 제한 + 신고 버튼 |
 | 첫 화면 = VS 카드 피드 | 컴팩트 히어로 아래에 바로 VS 카드 피드. 데스크톱 1440×1000에서 첫 카드 전체가 첫 화면 안에 들어옴(테스트 검증) |
-| 카테고리 필터 | `전체` · `🛒 쇼핑·가전` · `💳 구독·요금제` · `🏠 자취·공간` · `🎁 선물·진로` + 인기순/최신순 |
+| 카테고리 필터 | `전체` · `🛒 쇼핑·가전` · `💳 구독·요금제` · `🏠 자취·공간` · `🎁 선물·진로` · `💞 연애·친구·가족` + 인기순/최신순 |
 | 공유 | `공유` 버튼 → `/q/:id` 링크 클립보드 복사 + 토스트. `/q/:id`는 질문별 OG/Twitter 메타를 가진 공유 카드 HTML을 반환하고 사람은 `/?q=id` 상세 모달로 이동 |
-| SEO/GEO | `privacy.html`, `robots.txt`, `sitemap.xml`(질문 28개 URL 포함), `ads.txt`, `og-image.png`(1200×630), JSON-LD `WebApplication` + `FAQPage`, 화면 FAQ 6문항 |
+| SEO/GEO | `privacy.html`, `robots.txt`, `sitemap.xml`(질문 58개 URL 포함), `ads.txt`, `og-image.png`(1200×630), JSON-LD `WebApplication` + `FAQPage`, 화면 FAQ 6문항 |
 | 애드센스 3슬롯 분리 | 상단 디스플레이 `0000000001` · 투표 결과와 댓글 사이 인아티클 `0000000002` · 하단 멀티플렉스 `0000000003`, 모두 `ca-pub-3132562341790872` placeholder |
-| 씨앗 데이터 | 4개 카테고리 × 7개 = **질문 28개**, 초기 투표 **8,945표**, 이유 댓글 **85개**, 최종 후기 **26개** (`seed.sql`) |
+| 씨앗 데이터 | 기존 4개 카테고리 × 7개 = 28개 + **💞 연애·친구·가족 30개** = **질문 58개**, 초기 투표 **17,899표**, 이유 댓글 **177개**, 최종 후기 **51개** (`seed.sql` / 신규만 `seed_relations.sql`) |
 
 ### 화면 흐름
 
@@ -52,7 +52,7 @@ work/pick-community/
 │  ├─ style.css                  # 반응형 디자인 시스템 (모바일 390px 대응)
 │  ├─ app.js                     # 의존성 0 프론트엔드 앱
 │  ├─ privacy.html               # 개인정보처리방침 (AdSense·Turnstile·D1 고지)
-│  ├─ robots.txt / sitemap.xml   # SEO (질문별 /q/1..28 포함)
+│  ├─ robots.txt / sitemap.xml   # SEO (질문별 /q/1..58 포함)
 │  ├─ ads.txt                    # google.com, pub-3132562341790872, DIRECT
 │  ├─ og-image.png               # 1200×630 공유 카드 이미지
 │  ├─ admin.html                 # /admin 관리자 페이지 (noindex, 애드센스 없음)
@@ -63,14 +63,16 @@ work/pick-community/
 │  ├─ api/[[path]].js            # Cloudflare Pages Functions API (D1) — 프로덕션용
 │  └─ q/[id].js                  # 질문별 공유 카드 메타 + /?q=id 이동
 ├─ schema.sql                    # D1/SQLite 스키마 (7개 테이블)
-├─ seed.sql                      # 씨앗 28문항 데이터 (생성 결과, 재적용 가능)
+├─ seed.sql                      # 씨앗 58문항 데이터 (생성 결과, 전체 재구축용)
+├─ seed_relations.sql            # 💞 연애·친구·가족 30문항만 (id 29~58, 라이브 추가 적용용)
+├─ migrate_relations.sql         # questions.category CHECK에 relations 추가 (D1 테이블 재구성·기존 데이터 보존)
 ├─ local_server.py               # 로컬 SQLite D1 에뮬레이션 + 동일 API 계약 서버
-├─ tools/build_seed.py           # seed.sql 생성기(구조화 데이터)
+├─ tools/build_seed.py           # seed.sql · seed_relations.sql 생성기(구조화 데이터)
 ├─ tools/make_og.py              # og-image.png 생성기
-├─ tests/test_api.py             # 로컬 API 왕복 테스트 231건 (관리자 포함)
-├─ tests/test_ui.py              # Chromium UI 종단 테스트 122건 + 스크린샷
-├─ tests/test_functions_js.py    # Functions JS 문법·공통 헬퍼·라우트 패리티 검사 104건
-├─ docs/seed-research.md         # web_search 3회 조사 메모와 씨앗 주제 표
+├─ tests/test_api.py             # 로컬 API 왕복 테스트 235건 (관리자 포함)
+├─ tests/test_ui.py              # Chromium UI 종단 테스트 127건 + 스크린샷
+├─ tests/test_functions_js.py    # Functions JS 문법·공통 헬퍼·라우트 패리티 검사 116건
+├─ docs/seed-research.md         # web_search 조사 메모와 씨앗 주제 표(기존 28 + 관계 30)
 ├─ wrangler.toml                 # Pages + D1 바인딩 설정 (database_id 교체 필요)
 └─ README.md
 ```
@@ -103,11 +105,11 @@ LD_LIBRARY_PATH=/workspace/.libs/usr/lib/x86_64-linux-gnu python3 tests/test_ui.
 
 | 테스트 | 결과 | 범위 |
 |---|---:|---|
-| `tests/test_api.py` | **231 / 231 PASS** | health/config, 씨앗 28개·카테고리 7×4·정렬, 상세, 투표·중복 409, 댓글·금칙어·링크·연속 제한 429, 공감·중복, 신고·중복, 질문 검증·허니팟·비밀번호 해시, 연속 등록 3/10분 제한, 수정·최종 후기 저장/수정/삭제, 질문 삭제 후 피드/상세/투표 차단, 공유 페이지 OG 메타, 정적 파일·애드센스 3슬롯, Turnstile 게이트 + **관리자 로그인(아이디+비밀번호)·세션 쿠키·401 보호·신고 처리(숨김/삭제/무시)·질문 숨김/복구/삭제·댓글 숨김/복구/삭제·로그아웃·미설정 503** |
-| `tests/test_ui.py` | **122 / 122 PASS** | 문서·SEO·JSON-LD·광고 슬롯, 1초 투표 후 71%/29% 막대·베스트 이유·최종 후기, 새로고침 유지, 필터·정렬, 상세 모달·댓글 공감·공유·신고, 3칸 질문 작성, 질문자 잠금 해제·수정·삭제, 모바일 390px + **관리자 로그인 화면·틀린 비밀번호 오류·대시보드 요약·신고 처리·질문 숨김/복구·검색·댓글 숨김/복구·로그아웃·모바일 390px 오버플로 0** |
-| `tests/test_functions_js.py` | **104 / 104 PASS** | Functions JS 문법(QuickJS), 공통 검증/금칙어/퍼센트/이스케이프/쿠키/상수시간 비교 헬퍼, Python 로컬 서버와 엔드포인트 패리티, **관리자 라우트·noindex·애드센스 미포함·robots 차단 패리티** |
+| `tests/test_api.py` | **235 / 235 PASS** | health/config(카테고리 5개), 씨앗 58개·카테고리 7×4+관계 30·정렬, 상세, 투표·중복 409, 댓글·금칙어·링크·연속 제한 429, 공감·중복, 신고·중복, 질문 검증·허니팟·비밀번호 해시, 연속 등록 3/10분 제한, 수정·최종 후기 저장/수정/삭제, 질문 삭제 후 피드/상세/투표 차단, 공유 페이지 OG 메타, 정적 파일·애드센스 3슬롯·sitemap 60 URL, Turnstile 게이트 + **관리자 로그인(아이디+비밀번호)·세션 쿠키·401 보호·신고 처리(숨김/삭제/무시)·질문 숨김/복구/삭제·댓글 숨김/복구/삭제·로그아웃·미설정 503** |
+| `tests/test_ui.py` | **127 / 127 PASS** | 문서·SEO·JSON-LD·광고 슬롯, 1초 투표 후 71%/29% 막대·베스트 이유·최종 후기, 새로고침 유지, **연애·친구·가족 필터 30개**, 필터·정렬, 상세 모달·댓글 공감·공유·신고, 3칸 질문 작성, 질문자 잠금 해제·수정·삭제, 모바일 390px + **관리자 로그인 화면·틀린 비밀번호 오류·대시보드 요약·신고 처리·질문 숨김/복구·검색·댓글 숨김/복구·로그아웃·모바일 390px 오버플로 0** |
+| `tests/test_functions_js.py` | **116 / 116 PASS** | Functions JS 문법(QuickJS), 공통 검증/금칙어/퍼센트/이스케이프/쿠키/상수시간 비교 헬퍼, Python 로컬 서버와 엔드포인트 패리티, **relations 카테고리 라벨·seed_relations.sql 30문항(id 29~58)·CHECK 제약·sitemap 60 URL**, **관리자 라우트·noindex·애드센스 미포함·robots 차단 패리티** |
 
-> **검증 범위의 정직한 한계**: 배포 승인 전이므로 실제 Cloudflare D1·Pages Functions·Turnstile 서버 검증·실제 AdSense 송출은 아직 실행하지 않았다. API 왕복은 `local_server.py`(동일 SQL·동일 응답 계약의 SQLite 에뮬레이션)로 검증했고, 프로덕션용 JS Functions는 QuickJS 문법·공통 헬퍼·라우트 패리티까지 검증했다. 배포 시 D1에서 `schema.sql`→`seed.sql`→`/api/health`→질문 1건 생성·투표 스모크 테스트를 반드시 확인해야 한다.
+> **검증 범위**: 2026-12-17 라이브 배포 후 `https://pick.1yeol.com/api/health`·`/api/questions`로 실제 D1 반영을 확인했다. 로컬 검증은 `local_server.py`(동일 SQL·동일 응답 계약의 SQLite 에뮬레이션)와 QuickJS 패리티 검사로 수행했고, 라이브 반영 후에는 `https://pick.1yeol.com`에서 `💞 연애·친구·가족` 필터·신규 질문 표시를 스크린샷으로 확인했다(2026-12-17).
 
 ---
 
@@ -115,7 +117,7 @@ LD_LIBRARY_PATH=/workspace/.libs/usr/lib/x86_64-linux-gnu python3 tests/test_ui.
 
 | 테이블 | 역할 | 주요 제약 |
 |---|---|---|
-| `questions` | 질문·A/B 카드·상황 메모·비밀번호 해시·상태 | `category IN (shopping, subscription, living, gift)`, `status IN (active, hidden, deleted)` |
+| `questions` | 질문·A/B 카드·상황 메모·비밀번호 해시·상태 | `category IN (shopping, subscription, living, gift, relations)`, `status IN (active, hidden, deleted)` |
 | `votes` | 투표 | `UNIQUE(question_id, voter_key)` — 질문당 1인 1표 |
 | `comments` | 한 줄 이유 댓글(선택 A/B) | `likes`, `is_hidden`, `author_nick`(기본 익명) |
 | `comment_likes` | 댓글 공감 | `PRIMARY KEY(comment_id, voter_key)` |
@@ -130,7 +132,8 @@ LD_LIBRARY_PATH=/workspace/.libs/usr/lib/x86_64-linux-gnu python3 tests/test_ui.
 
 ### 씨앗 데이터
 
-- `tools/build_seed.py` → `seed.sql` 재생성. 28개 질문(7×4), 8,945표, 85댓글, 26최종후기.
+- `tools/build_seed.py` → `seed.sql`(58개 질문: 기존 7×4 + 관계 30)과 `seed_relations.sql`(관계 30개, id 29~58) 재생성. 합계 17,899표, 177댓글, 51최종후기.
+- 라이브 D1에는 `migrate_relations.sql`(category CHECK에 relations 추가, 기존 데이터 백업·복원) → `seed_relations.sql` 순서로만 추가 적용해 기존 28개 질문·투표를 보존했다.
 - 모든 INSERT는 `INSERT OR IGNORE` + 명시적 id라 `seed.sql`을 다시 실행해도 중복이 생기지 않는다(이미 운영 중인 사용자 글은 건드리지 않음).
 - 씨앗 질문은 `password_hash='seed-account-disabled'`로 공개 비밀번호 수정·삭제가 불가능하다.
 
@@ -195,7 +198,7 @@ HTTP 상태: 400 검증/금칙어/Turnstile, 403 비밀번호 불일치, 404 없
 - `<title>`, meta description, keywords, canonical `https://pick.1yeol.com/`, OG/Twitter 카드(`og-image.png` 1200×630).
 - JSON-LD `@graph`: `WebApplication` + `FAQPage`(화면 FAQ 6문항과 동일 내용).
 - 질문별 공유 페이지 `/q/:id`: `functions/q/[id].js`가 D1에서 질문을 읽어 `og:title`·`og:description`(A/B 이름·조건·투표 수)·`og:url`·`canonical`을 질문별로 생성하고, 사람은 `/?q=id`로 즉시 이동시켜 상세 모달을 연다.
-- `sitemap.xml`: 홈·개인정보처리방침·`/q/1..28` 총 30개 URL.
+- `sitemap.xml`: 홈·개인정보처리방침·`/q/1..58` 총 60개 URL.
 - `robots.txt`: `/api/` 크롤링 차단, sitemap 명시.
 - `privacy.html`: 쿠키·Google AdSense 맞춤광고 고지 및 거부 링크, Cloudflare 처리위탁, 4자리 비밀번호 해시, 익명 참여 키, 보관기간, 이용자 권리.
 
@@ -315,5 +318,5 @@ curl -s "https://pick.1yeol.com/api/questions" | head
 - 질문 비밀번호를 잊으면 질문자 본인이 수정·삭제할 수 없다(운영자 DB에서만 처리). 비밀번호 재설정용 이메일을 받지 않는 것은 개인정보 최소화 설계의 결과.
 - 4자리 비밀번호는 질문 단위 소유권 확인용이며 계정 비밀번호가 아니다. 운영 규모가 커지면 무차별 대입 방지(시도 제한) 또는 6자리 확대를 고려할 수 있다.
 - 신고 처리는 `/admin` 관리자 페이지에서 숨김·삭제·무시로 끝낼 수 있다. 관리자 계정은 1개(공용 아이디·비밀번호)이므로, 운영자가 늘면 계정 분리와 감사 로그를 고려한다.
-- 씨앗 질문 28개는 2026-12-17 커뮤니티 논의 주제를 바탕으로 새로 쓴 예시이며, 실제 커뮤니티 글 인용·복제가 아니다. 출처 링크는 `docs/seed-research.md`.
+- 씨앗 질문 58개(기존 28 + 💞 연애·친구·가족 30)는 2026-12-17 커뮤니티 논의 주제를 바탕으로 새로 쓴 예시이며, 실제 커뮤니티 글 인용·복제가 아니다. 출처 링크는 `docs/seed-research.md`.
 - 모바일·데스크톱 모두 의존성 0, 빌드 단계 없음. 이미지 최적화는 `og-image.png` 하나뿐.
