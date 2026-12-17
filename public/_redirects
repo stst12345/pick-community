@@ -1,3 +1,0 @@
-# 관리자 페이지 — /admin 을 정적 admin.html 로 연결 (Pages pretty URL 보강)
-/admin      /admin.html   200
-/admin/     /admin.html   200

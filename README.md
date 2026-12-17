@@ -58,7 +58,7 @@ work/pick-community/
 │  ├─ admin.html                 # /admin 관리자 페이지 (noindex, 애드센스 없음)
 │  ├─ admin.css                  # 관리자 화면 스타일 (모바일·데스크톱)
 │  ├─ admin.js                   # 로그인·대시보드·신고/질문/댓글 처리 (의존성 0)
-│  ├─ _headers / _redirects      # /admin → /admin.html 리라이트 포함
+│  ├─ _headers                   # 보안 헤더 (X-Frame-Options 등)
 ├─ functions/
 │  ├─ api/[[path]].js            # Cloudflare Pages Functions API (D1) — 프로덕션용
 │  └─ q/[id].js                  # 질문별 공유 카드 메타 + /?q=id 이동

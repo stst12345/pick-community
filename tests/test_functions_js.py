@@ -178,7 +178,6 @@ def main():
     check_true("admin.js 숨김·복구·삭제 동작", all(k in admin_js for k in ["data-mode", "comment-delete", "'hide'", "'restore'", "DELETE"]))
     check_true("admin.css 존재", len(admin_css) > 1500 and ".login-card" in admin_css and ".stat" in admin_css)
     check_true("robots.txt /admin 차단", "Disallow: /admin" in (ROOT / "public/robots.txt").read_text(encoding="utf-8"))
-    check_true("_redirects /admin → admin.html", "/admin.html" in (ROOT / "public/_redirects").read_text(encoding="utf-8"))
     check_true("wrangler.toml ADMIN_USERNAME", 'ADMIN_USERNAME = "fly9496"' in (ROOT / "wrangler.toml").read_text(encoding="utf-8"))
     check_true("비밀번호는 코드·정적 파일에 없음", "local-admin-test-pw" not in admin_js and "local-admin-test-pw" not in admin_html)
 
