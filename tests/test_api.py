@@ -324,7 +324,7 @@ def main():
     check_true("sitemap 28 질문 URL", all(f"https://pick.1yeol.com/q/{i}" in sm for i in range(1, 29)))
     s, raw, _ = c.call("/ads.txt", raw=True)
     check("ads.txt 내용", raw.decode().strip(), "google.com, pub-3132562341790872, DIRECT, f08c47fec0942fa0")
-    s, raw, _ = c.call("/privacy.html", raw=True)
+    s, raw, _ = c.call("/privacy", raw=True)
     check("개인정보처리방침 200", s, 200)
     check_true("방침에 AdSense·Turnstile 고지", "AdSense" in raw.decode() and "Turnstile" in raw.decode())
     s, raw, headers = c.call("/og-image.png", raw=True)
