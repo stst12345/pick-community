@@ -69,7 +69,7 @@ work/pick-community/
 ├─ tools/make_og.py              # og-image.png 생성기
 ├─ tests/test_api.py             # 로컬 API 왕복 테스트 231건 (관리자 포함)
 ├─ tests/test_ui.py              # Chromium UI 종단 테스트 122건 + 스크린샷
-├─ tests/test_functions_js.py    # Functions JS 문법·공통 헬퍼·라우트 패리티 검사 105건
+├─ tests/test_functions_js.py    # Functions JS 문법·공통 헬퍼·라우트 패리티 검사 104건
 ├─ docs/seed-research.md         # web_search 3회 조사 메모와 씨앗 주제 표
 ├─ wrangler.toml                 # Pages + D1 바인딩 설정 (database_id 교체 필요)
 └─ README.md
@@ -105,7 +105,7 @@ LD_LIBRARY_PATH=/workspace/.libs/usr/lib/x86_64-linux-gnu python3 tests/test_ui.
 |---|---:|---|
 | `tests/test_api.py` | **231 / 231 PASS** | health/config, 씨앗 28개·카테고리 7×4·정렬, 상세, 투표·중복 409, 댓글·금칙어·링크·연속 제한 429, 공감·중복, 신고·중복, 질문 검증·허니팟·비밀번호 해시, 연속 등록 3/10분 제한, 수정·최종 후기 저장/수정/삭제, 질문 삭제 후 피드/상세/투표 차단, 공유 페이지 OG 메타, 정적 파일·애드센스 3슬롯, Turnstile 게이트 + **관리자 로그인(아이디+비밀번호)·세션 쿠키·401 보호·신고 처리(숨김/삭제/무시)·질문 숨김/복구/삭제·댓글 숨김/복구/삭제·로그아웃·미설정 503** |
 | `tests/test_ui.py` | **122 / 122 PASS** | 문서·SEO·JSON-LD·광고 슬롯, 1초 투표 후 71%/29% 막대·베스트 이유·최종 후기, 새로고침 유지, 필터·정렬, 상세 모달·댓글 공감·공유·신고, 3칸 질문 작성, 질문자 잠금 해제·수정·삭제, 모바일 390px + **관리자 로그인 화면·틀린 비밀번호 오류·대시보드 요약·신고 처리·질문 숨김/복구·검색·댓글 숨김/복구·로그아웃·모바일 390px 오버플로 0** |
-| `tests/test_functions_js.py` | **105 / 105 PASS** | Functions JS 문법(QuickJS), 공통 검증/금칙어/퍼센트/이스케이프/쿠키/상수시간 비교 헬퍼, Python 로컬 서버와 엔드포인트 패리티, **관리자 라우트·noindex·애드센스 미포함·robots 차단 패리티** |
+| `tests/test_functions_js.py` | **104 / 104 PASS** | Functions JS 문법(QuickJS), 공통 검증/금칙어/퍼센트/이스케이프/쿠키/상수시간 비교 헬퍼, Python 로컬 서버와 엔드포인트 패리티, **관리자 라우트·noindex·애드센스 미포함·robots 차단 패리티** |
 
 > **검증 범위의 정직한 한계**: 배포 승인 전이므로 실제 Cloudflare D1·Pages Functions·Turnstile 서버 검증·실제 AdSense 송출은 아직 실행하지 않았다. API 왕복은 `local_server.py`(동일 SQL·동일 응답 계약의 SQLite 에뮬레이션)로 검증했고, 프로덕션용 JS Functions는 QuickJS 문법·공통 헬퍼·라우트 패리티까지 검증했다. 배포 시 D1에서 `schema.sql`→`seed.sql`→`/api/health`→질문 1건 생성·투표 스모크 테스트를 반드시 확인해야 한다.
 
