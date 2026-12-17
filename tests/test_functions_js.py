@@ -50,11 +50,14 @@ def main():
     share_src = (ROOT / "functions/q/[id].js").read_text(encoding="utf-8")
     app_src = (ROOT / "public/app.js").read_text(encoding="utf-8")
     html_src = (ROOT / "public/index.html").read_text(encoding="utf-8")
+    admin_js = (ROOT / "public/admin.js").read_text(encoding="utf-8")
+    admin_html = (ROOT / "public/admin.html").read_text(encoding="utf-8")
+    admin_css = (ROOT / "public/admin.css").read_text(encoding="utf-8")
     py_src = (ROOT / "local_server.py").read_text(encoding="utf-8")
 
     print("\n[1. JS 문법 검사 — QuickJS]")
     ctx = quickjs.Context()
-    for name, src in [("app.js", app_src), ("functions/api/[[path]].js", api_src), ("functions/q/[id].js", share_src)]:
+    for name, src in [("app.js", app_src), ("admin.js", admin_js), ("functions/api/[[path]].js", api_src), ("functions/q/[id].js", share_src)]:
         cleaned = re.sub(r"^export\s+", "", src, flags=re.M)
         try:
             ctx.eval("(function(){ 'use strict';\n" + cleaned + "\n})")
@@ -65,7 +68,7 @@ def main():
     print("\n[2. Functions 공통 검증 헬퍼]")
     fctx = quickjs.Context()
     fn_src = re.sub(r"^export\s+", "", api_src, flags=re.M)
-    wrapped = "(function(){\n" + fn_src + "\nreturn { pct, cleanLine, cleanMemo, textIsBanned, validVoter, validateQuestionPayload, validateComment, categoryLabel, passwordMatches };\n})()"
+    wrapped = "(function(){\n" + fn_src + "\nreturn { pct, cleanLine, cleanMemo, textIsBanned, validVoter, validateQuestionPayload, validateComment, categoryLabel, passwordMatches, constantTimeEqual, parseCookies, likeTerm, adminConfigured };\n})()"
     try:
         fctx.eval("var P = " + wrapped + ";")
         check("pct(313,128)", parse_json(jsval(fctx, "P.pct(313,128)")), [71, 29])
@@ -105,6 +108,16 @@ def main():
         check("validateComment 정상", parse_json(jsval(fctx, 'P.validateComment({"body":"가격이 더 저렴해요","choice":"A"}).code')), "ok")
         check("validateComment 짧음", parse_json(jsval(fctx, 'P.validateComment({"body":"ㅇ"}).code')), "validation")
         check("validateComment 금칙어", parse_json(jsval(fctx, 'P.validateComment({"body":"시발 그냥 이게 낫지"}).code')), "banned_word")
+        check("constantTimeEqual 같음", jsval(fctx, "P.constantTimeEqual(new Uint8Array([1,2,3]), new Uint8Array([1,2,3]))"), "true")
+        check("constantTimeEqual 다름", jsval(fctx, "P.constantTimeEqual(new Uint8Array([1,2,3]), new Uint8Array([1,2,4]))"), "false")
+        check("constantTimeEqual 길이 다름", jsval(fctx, "P.constantTimeEqual(new Uint8Array([1,2]), new Uint8Array([1,2,3]))"), "false")
+        check("parseCookies 분해", parse_json(jsval(fctx, "P.parseCookies('a=1; pick_admin=abc.def; b=2')")),
+              {"a": "1", "pick_admin": "abc.def", "b": "2"})
+        check("parseCookies 빈 값", parse_json(jsval(fctx, "P.parseCookies('')")), {})
+        check("likeTerm 와일드카드 이스케이프", jsval(fctx, "P.likeTerm('50%_a') === '%50\\\\%\\\\_a%'"), "true")
+        check("adminConfigured 정상", jsval(fctx, "P.adminConfigured({ADMIN_USERNAME:'fly9496', ADMIN_PASSWORD:'12345678'})"), "true")
+        check("adminConfigured 짧은 비밀번호 거부", jsval(fctx, "P.adminConfigured({ADMIN_USERNAME:'fly9496', ADMIN_PASSWORD:'1234'})"), "false")
+        check("adminConfigured 아이디 없음 거부", jsval(fctx, "P.adminConfigured({ADMIN_USERNAME:'', ADMIN_PASSWORD:'12345678'})"), "false")
     except Exception as e:
         check_true("Functions 헬퍼 실행", False, str(e))
 
@@ -141,6 +154,33 @@ def main():
     check_true("privacy.html AdSense·Turnstile 고지", "AdSense" in (ROOT / "public/privacy.html").read_text(encoding="utf-8") and "Turnstile" in (ROOT / "public/privacy.html").read_text(encoding="utf-8"))
     check_true("wrangler.toml D1 binding DB", 'binding = "DB"' in (ROOT / "wrangler.toml").read_text(encoding="utf-8"))
     check_true("seed.sql 질문 28개", sum(1 for line in (ROOT / "seed.sql").read_text(encoding="utf-8").splitlines() if line.startswith("INSERT OR IGNORE INTO questions")) == 28)
+
+    print("\n[5. 관리자(/admin) 라우트 · 보안 패리티]")
+    admin_routes = [
+        "/api/admin/login", "/api/admin/logout", "/api/admin/me", "/api/admin/overview",
+        "/api/admin/reports", "/resolve", "/api/admin/questions", "/api/admin/comments",
+    ]
+    for token in admin_routes:
+        check_true(f"JS Functions에 {token}", token in api_src)
+        check_true(f"local_server.py에 {token}", token in py_src)
+    check_true("JS 관리자 쿠키 HttpOnly·SameSite=Strict", "HttpOnly" in api_src and "SameSite=Strict" in api_src)
+    check_true("Python 관리자 쿠키 HttpOnly·SameSite=Strict", '"HttpOnly"' in py_src and '"SameSite=Strict"' in py_src)
+    check_true("JS 아이디+비밀번호 검증", "env.ADMIN_USERNAME" in api_src and "env.ADMIN_PASSWORD" in api_src)
+    check_true("local_server 아이디+비밀번호 검증", "ADMIN_USERNAME" in py_src and "admin_password_matches" in py_src)
+    check_true("JS 401 인증 게이트", "'unauthorized'" in api_src and "adminSession(request, env)" in api_src)
+    check_true("Python 401 인증 게이트", '"unauthorized"' in py_src and "def admin_session" in py_src)
+    check_true("admin.html noindex,nofollow", 'content="noindex,nofollow,noarchive,nosnippet"' in admin_html)
+    check_true("admin.html 애드센스 미포함", "adsbygoogle" not in admin_html and "googlesyndication" not in admin_html)
+    check_true("admin.html 아이디·비밀번호 입력칸", 'id="admin-username"' in admin_html and 'id="admin-password"' in admin_html and 'type="password"' in admin_html)
+    check_true("admin.html 탭 3개", all(f'data-tab="{t}"' in admin_html for t in ["reports", "questions", "comments"]))
+    check_true("admin.js 로그인·로그아웃 API", "/api/admin/login" in admin_js and "/api/admin/logout" in admin_js)
+    check_true("admin.js 401 → 로그인 화면", "res.status === 401" in admin_js and "showLogin" in admin_js)
+    check_true("admin.js 숨김·복구·삭제 동작", all(k in admin_js for k in ["data-mode", "comment-delete", "'hide'", "'restore'", "DELETE"]))
+    check_true("admin.css 존재", len(admin_css) > 1500 and ".login-card" in admin_css and ".stat" in admin_css)
+    check_true("robots.txt /admin 차단", "Disallow: /admin" in (ROOT / "public/robots.txt").read_text(encoding="utf-8"))
+    check_true("_redirects /admin → admin.html", "/admin.html" in (ROOT / "public/_redirects").read_text(encoding="utf-8"))
+    check_true("wrangler.toml ADMIN_USERNAME", 'ADMIN_USERNAME = "fly9496"' in (ROOT / "wrangler.toml").read_text(encoding="utf-8"))
+    check_true("비밀번호는 코드·정적 파일에 없음", "local-admin-test-pw" not in admin_js and "local-admin-test-pw" not in admin_html)
 
     print(f"\n{'='*52}\n총 {passes + len(fails)}건 — PASS {passes} / FAIL {len(fails)}")
     if fails:

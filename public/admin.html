@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive,nosnippet">
+<meta name="referrer" content="same-origin">
+<meta name="theme-color" content="#ffd84d">
+<title>관리자 — 픽! 결정소</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23221f1a'/%3E%3Ctext x='32' y='45' font-size='36' text-anchor='middle'%3E%F0%9F%9B%A1%EF%B8%8F%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="admin.css?v=20261217">
+</head>
+<body>
+<a class="skip-link" href="#admin-main">본문으로 건너뛰기</a>
+
+<main id="login-view" class="login-view">
+  <form id="login-form" class="login-card" novalidate>
+    <div class="login-mark" aria-hidden="true">🛡️</div>
+    <h1>관리자 로그인</h1>
+    <p class="login-sub">픽! 결정소 신고·질문·댓글 관리</p>
+    <label class="field">
+      <span>아이디</span>
+      <input id="admin-username" name="username" type="text" autocomplete="username" spellcheck="false" autocapitalize="off" required>
+    </label>
+    <label class="field">
+      <span>비밀번호</span>
+      <input id="admin-password" name="password" type="password" autocomplete="current-password" required>
+    </label>
+    <p id="login-error" class="login-error" role="alert" hidden></p>
+    <button id="login-submit" class="btn btn-primary btn-block" type="submit">로그인</button>
+    <a class="login-back" href="/">← 결정소로 돌아가기</a>
+  </form>
+</main>
+
+<div id="dash-view" hidden>
+  <header class="admin-header">
+    <div class="admin-header-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">⚖️</span>
+        <span class="brand-text"><strong>픽! 결정소</strong><small>관리자</small></span>
+      </a>
+      <div class="header-actions">
+        <span class="admin-who" id="admin-who">로그인됨</span>
+        <button id="refresh-btn" class="btn btn-ghost" type="button">새로고침</button>
+        <button id="logout-btn" class="btn btn-dark" type="button">로그아웃</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="admin-main" id="admin-main">
+    <h1 class="page-title">관리 대시보드</h1>
+    <section class="stats" id="stats" aria-label="요약 지표"></section>
+
+    <div class="tabs" role="tablist" aria-label="관리 영역">
+      <button class="tab is-active" type="button" role="tab" id="tab-btn-reports" aria-selected="true" aria-controls="panel-reports" data-tab="reports">
+        🚩 신고 관리 <span class="tab-count" id="count-reports">0</span>
+      </button>
+      <button class="tab" type="button" role="tab" id="tab-btn-questions" aria-selected="false" aria-controls="panel-questions" data-tab="questions">
+        📋 질문·후기 관리
+      </button>
+      <button class="tab" type="button" role="tab" id="tab-btn-comments" aria-selected="false" aria-controls="panel-comments" data-tab="comments">
+        💬 댓글 관리
+      </button>
+    </div>
+
+    <section class="panel" id="panel-reports" role="tabpanel" aria-labelledby="tab-btn-reports">
+      <div class="toolbar">
+        <div class="seg" role="group" aria-label="신고 상태">
+          <button class="seg-btn is-active" type="button" data-report-status="open">미처리</button>
+          <button class="seg-btn" type="button" data-report-status="resolved">처리됨</button>
+          <button class="seg-btn" type="button" data-report-status="all">전체</button>
+        </div>
+        <span class="toolbar-note" id="reports-note"></span>
+      </div>
+      <div class="cards" id="reports-list"></div>
+    </section>
+
+    <section class="panel" id="panel-questions" role="tabpanel" aria-labelledby="tab-btn-questions" hidden>
+      <div class="toolbar">
+        <form class="search" id="question-search-form" role="search">
+          <input id="question-search" type="search" placeholder="질문·선택지·메모 검색" aria-label="질문 검색" maxlength="60">
+        </form>
+        <div class="seg" role="group" aria-label="질문 상태">
+          <button class="seg-btn is-active" type="button" data-question-status="all">전체</button>
+          <button class="seg-btn" type="button" data-question-status="active">공개</button>
+          <button class="seg-btn" type="button" data-question-status="hidden">숨김</button>
+          <button class="seg-btn" type="button" data-question-status="deleted">삭제</button>
+        </div>
+        <span class="toolbar-note" id="questions-note"></span>
+      </div>
+      <div class="cards" id="questions-list"></div>
+    </section>
+
+    <section class="panel" id="panel-comments" role="tabpanel" aria-labelledby="tab-btn-comments" hidden>
+      <div class="toolbar">
+        <form class="search" id="comment-search-form" role="search">
+          <input id="comment-search" type="search" placeholder="댓글·질문 검색" aria-label="댓글 검색" maxlength="60">
+        </form>
+        <div class="seg" role="group" aria-label="댓글 상태">
+          <button class="seg-btn is-active" type="button" data-comment-status="all">전체</button>
+          <button class="seg-btn" type="button" data-comment-status="visible">공개</button>
+          <button class="seg-btn" type="button" data-comment-status="hidden">숨김</button>
+        </div>
+        <span class="toolbar-note" id="comments-note"></span>
+      </div>
+      <div class="cards" id="comments-list"></div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<script src="admin.js?v=20261217"></script>
+</body>
+</html>

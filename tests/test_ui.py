@@ -11,6 +11,8 @@ import sys
 import tempfile
 import threading
 import time
+import json
+import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -49,11 +51,43 @@ def wait_toast(page, text, timeout=6000):
     page.locator(".toast", has_text=text).first.wait_for(timeout=timeout)
 
 
+AD_URL_MARKERS = (
+    "googlesyndication.com",
+    "doubleclick.net",
+    "googleadservices.com",
+    "adservice.google.com",
+    "fundingchoicesmessages.google.com",
+)
+
+
+def block_ad_requests(context):
+    """UI 테스트는 실제 애드센스 광고 로딩 없이 결정적으로 돌린다(광고 iframe이 클릭을 가로채는 문제 방지)."""
+    def handler(route):
+        url = route.request.url
+        if any(marker in url for marker in AD_URL_MARKERS):
+            route.abort()
+            return
+        route.continue_()
+    context.route("**/*", handler)
+
+
+def post_json(url, payload, headers=None):
+    data = json.dumps(payload).encode("utf-8")
+    h = {"Content-Type": "application/json"}
+    h.update(headers or {})
+    req = urllib.request.Request(url, data=data, headers=h, method="POST")
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        return resp.status, json.loads(resp.read().decode("utf-8"))
+
+
 def main():
     SHOTS.mkdir(exist_ok=True)
     PREVIEW.parent.mkdir(parents=True, exist_ok=True)
     db = pathlib.Path(tempfile.mktemp(suffix=".db", prefix="pick-ui-"))
-    srv = create_server(0, db, fresh=True)
+    ADMIN_USER = "fly9496"
+    ADMIN_PW = "local-admin-test-pw"
+    srv = create_server(0, db, fresh=True, turnstile_secret="", turnstile_site_key="",
+                        admin_username=ADMIN_USER, admin_password=ADMIN_PW)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
 
@@ -67,6 +101,7 @@ def main():
                 timezone_id="Asia/Seoul",
             )
             ctx.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
+            block_ad_requests(ctx)
             page = ctx.new_page()
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(base, wait_until="domcontentloaded")
@@ -95,8 +130,11 @@ def main():
             hero_stats = page.inner_text("#hero-stats")
             check_true("히어로 통계 반영", all(x in hero_stats for x in ["28", "8,945", "85"]), hero_stats)
             box = first.bounding_box()
-            check_true("첫 VS 카드가 첫 화면 안에 통째로 보임", box is not None and box["y"] + box["height"] <= 1010,
-                       f"y={box['y']:.0f}, bottom={box['y'] + box['height']:.0f}" if box else "none")
+            ad_box = page.locator("#ad-top").bounding_box()
+            ad_h = ad_box["height"] if ad_box else 0
+            check_true("첫 VS 카드가 첫 화면 안에 통째로 보임(상단 광고 높이 제외)",
+                       box is not None and box["y"] + box["height"] <= 1010 + ad_h,
+                       f"y={box['y']:.0f}, bottom={box['y'] + box['height']:.0f}, ad={ad_h:.0f}" if box else "none")
             check("투표 전 결과 숨김", first.locator(".choice-result").first.evaluate("el => getComputedStyle(el).visibility"), "hidden")
             check("투표 전 베스트 이유 숨김", first.locator(".card-reveal").count(), 0)
             check_true("카테고리 필터 5개", page.locator("#category-filters .filter-chip").count() == 5)
@@ -302,6 +340,7 @@ def main():
 
             print("\n[12. 모바일 390px 반응형]")
             mctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, locale="ko-KR", timezone_id="Asia/Seoul")
+            block_ad_requests(mctx)
             mpage = mctx.new_page()
             mpage.on("pageerror", lambda e: errors.append("mobile: " + str(e)))
             mpage.goto(base, wait_until="domcontentloaded")
@@ -320,6 +359,133 @@ def main():
             dbox = mpage.locator(".detail-sheet").bounding_box()
             check_true("모바일 상세 모달 화면 안", dbox is not None and dbox["width"] <= 390, f"w={dbox['width']:.0f}")
             mctx.close()
+
+            print("\n[13. 관리자 페이지 /admin — 로그인·대시보드·신고/질문/댓글 처리]")
+            post_json(
+                f"{base}/api/questions/2/report",
+                {"reason": "spam", "detail": "UI 테스트용 신고입니다"},
+                {"X-Voter-Id": "ui-admin-reporter-1"},
+            )
+            apage = ctx.new_page()
+            apage.on("pageerror", lambda e: errors.append("admin: " + str(e)))
+            apage.goto(f"{base}/admin", wait_until="domcontentloaded")
+            apage.wait_for_selector("#login-view", timeout=8000)
+            check("관리자 페이지 제목", apage.title(), "관리자 — 픽! 결정소")
+            check("관리자 noindex", apage.get_attribute('meta[name="robots"]', "content"), "noindex,nofollow,noarchive,nosnippet")
+            check("관리자 페이지 애드센스 미포함", apage.locator("script[src*='adsbygoogle'], .adsbygoogle, script[src*='googlesyndication']").count(), 0)
+            check("로그인 화면 표시", apage.locator("#login-view").is_visible(), True)
+            check("로그인 전 대시보드 숨김", apage.locator("#dash-view").is_hidden(), True)
+            check("아이디·비밀번호 두 칸", apage.locator("#admin-username").count() + apage.locator("#admin-password").count(), 2)
+            check("비밀번호 칸 마스킹", apage.get_attribute("#admin-password", "type"), "password")
+
+            apage.fill("#admin-username", ADMIN_USER)
+            apage.fill("#admin-password", "wrong-admin-pw")
+            apage.click("#login-submit")
+            apage.wait_for_selector("#login-error:not([hidden])", timeout=8000)
+            check_true("틀린 비밀번호 오류 문구", "맞지 않아요" in apage.inner_text("#login-error"), apage.inner_text("#login-error"))
+            check("틀리면 로그인 화면 유지", apage.locator("#login-view").is_visible(), True)
+            check("틀리면 대시보드 안 보임", apage.locator("#dash-view").is_hidden(), True)
+
+            apage.fill("#admin-username", ADMIN_USER)
+            apage.fill("#admin-password", ADMIN_PW)
+            apage.click("#login-submit")
+            apage.wait_for_selector("#dash-view:not([hidden])", timeout=9000)
+            apage.wait_for_function("document.querySelectorAll('#stats .stat').length === 4", timeout=9000)
+            check("로그인 후 대시보드 표시", apage.locator("#dash-view").is_visible(), True)
+            check("로그인 후 로그인 화면 숨김", apage.locator("#login-view").is_hidden(), True)
+            check("비밀번호 입력칸 사라짐", apage.locator("#admin-password:visible").count(), 0)
+            check("요약 카드 4개", apage.locator("#stats .stat").count(), 4)
+            check_true("요약 카드 라벨 순서", all(
+                label in apage.locator("#stats .stat").nth(i).inner_text()
+                for i, label in enumerate(["질문", "투표", "댓글", "미처리 신고"])),
+                apage.inner_text("#stats").replace("\n", " | "))
+            check_true("요약 숫자 표시", all(
+                apage.locator("#stats .stat").nth(i).locator(".stat-value").inner_text().replace(",", "").isdigit()
+                for i in range(4)))
+            initial_open = int(apage.locator("#stats .stat").nth(3).locator(".stat-value").inner_text().replace(",", ""))
+            check_true("미처리 신고 1건 이상", initial_open >= 1, str(initial_open))
+            check("탭 3개", apage.locator(".tab").count(), 3)
+
+            apage.wait_for_selector("#reports-list .card", timeout=9000)
+            target_card = apage.locator("#reports-list .card", has_text="UI 테스트용 신고").first
+            check("UI 신고 카드 존재", target_card.count(), 1)
+            check_true("신고 카드에 사유", "광고·스팸" in target_card.inner_text(), target_card.inner_text().replace("\n", " | "))
+            check_true("신고 카드에 대상 질문", "가습기" in target_card.inner_text() or "질문 #2" in target_card.inner_text())
+            apage.screenshot(path=str(SHOTS / "05-admin-desktop.png"))
+
+            target_card.locator('button[data-action="resolve"][data-mode="hide"]').click()
+            wait_toast(apage, "질문을 숨기고 신고를 처리했어요")
+            apage.wait_for_function(
+                f"document.querySelectorAll('#stats .stat')[3].querySelector('.stat-value').textContent === '{initial_open - 1}'",
+                timeout=9000,
+            )
+            check("미처리 신고 감소", apage.locator("#stats .stat").nth(3).locator(".stat-value").inner_text().replace(",", ""), str(initial_open - 1))
+            apage.wait_for_function("!Array.from(document.querySelectorAll('#reports-list .card')).some(c => c.textContent.includes('UI 테스트용 신고'))", timeout=9000)
+            check("처리한 신고 카드 사라짐", apage.locator("#reports-list .card", has_text="UI 테스트용 신고").count(), 0)
+
+            apage.click('#tab-btn-questions')
+            apage.wait_for_selector("#panel-questions .card", timeout=9000)
+            check("질문 관리 탭 표시", apage.locator("#panel-questions").is_visible(), True)
+            check_true("질문 목록 28건 이상", apage.locator("#questions-list .card").count() >= 28,
+                       str(apage.locator("#questions-list .card").count()))
+            apage.click('#panel-questions [data-question-status="hidden"]')
+            apage.wait_for_function("document.querySelectorAll('#questions-list .card').length === 1", timeout=8000)
+            check_true("숨김 필터에 대상 질문", "숨김" in apage.inner_text("#questions-list .card"))
+            apage.locator('#questions-list button[data-mode="active"]').first.click()
+            wait_toast(apage, "질문을 다시 공개했어요")
+            apage.wait_for_selector("#questions-list .empty", timeout=8000)
+            check("복구 후 숨김 목록 비움", apage.locator("#questions-list .card").count(), 0)
+            apage.click('#panel-questions [data-question-status="all"]')
+            apage.wait_for_function("document.querySelectorAll('#questions-list .card').length >= 28", timeout=8000)
+            total_cards = apage.locator("#questions-list .card").count()
+            apage.fill("#question-search", "알뜰폰")
+            apage.wait_for_function(f"document.querySelectorAll('#questions-list .card').length < {total_cards}", timeout=8000)
+            found = apage.locator("#questions-list .card").count()
+            check_true("질문 검색 동작", 1 <= found < total_cards, f"{found}/{total_cards}")
+            apage.fill("#question-search", "")
+            apage.wait_for_function(f"document.querySelectorAll('#questions-list .card').length === {total_cards}", timeout=8000)
+
+            apage.click('#tab-btn-comments')
+            apage.wait_for_selector("#comments-list .card", timeout=9000)
+            check("댓글 관리 탭 표시", apage.locator("#panel-comments").is_visible(), True)
+            comment_cards = apage.locator("#comments-list .card").count()
+            check_true("댓글 목록 최대 60건 표시", 1 <= comment_cards <= 60, str(comment_cards))
+            apage.locator('#comments-list button[data-mode="hide"]').first.click()
+            wait_toast(apage, "댓글을 숨겼어요")
+            apage.click('#panel-comments [data-comment-status="hidden"]')
+            apage.wait_for_selector("#comments-list .card", timeout=8000)
+            check_true("숨김 댓글 목록 표시", "숨김" in apage.inner_text("#comments-list .card"))
+            apage.locator('#comments-list button[data-mode="restore"]').first.click()
+            wait_toast(apage, "댓글을 다시 공개했어요")
+            apage.wait_for_selector("#comments-list .empty", timeout=8000)
+            check("댓글 복구 후 숨김 목록 비움", apage.locator("#comments-list .card").count(), 0)
+
+            apage.click("#logout-btn")
+            apage.wait_for_selector("#login-view:not([hidden])", timeout=8000)
+            check("로그아웃 후 로그인 화면", apage.locator("#login-view").is_visible(), True)
+            check("로그아웃 후 대시보드 숨김", apage.locator("#dash-view").is_hidden(), True)
+            apage.close()
+
+            print("\n[14. 관리자 페이지 모바일 390px]")
+            amctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, locale="ko-KR", timezone_id="Asia/Seoul")
+            block_ad_requests(amctx)
+            ampage = amctx.new_page()
+            ampage.on("pageerror", lambda e: errors.append("admin-mobile: " + str(e)))
+            ampage.goto(f"{base}/admin", wait_until="domcontentloaded")
+            ampage.wait_for_selector("#login-view", timeout=8000)
+            overflow = ampage.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+            check_true("관리자 로그인 모바일 오버플로 없음", overflow <= 1, f"overflow={overflow}")
+            ampage.fill("#admin-username", ADMIN_USER)
+            ampage.fill("#admin-password", ADMIN_PW)
+            ampage.click("#login-submit")
+            ampage.wait_for_selector("#dash-view:not([hidden])", timeout=9000)
+            ampage.wait_for_function("document.querySelectorAll('#stats .stat').length === 4", timeout=9000)
+            amoverflow = ampage.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+            check_true("관리자 대시보드 모바일 오버플로 없음", amoverflow <= 1, f"overflow={amoverflow}")
+            stat_box = ampage.locator("#stats .stat").first.bounding_box()
+            check_true("모바일 요약 카드 화면 안", stat_box is not None and stat_box["width"] <= 390, f"w={stat_box['width']:.0f}")
+            ampage.screenshot(path=str(SHOTS / "06-admin-mobile.png"))
+            amctx.close()
 
             check("자바스크립트 pageerror 없음", errors, [])
             browser.close()

@@ -46,11 +46,15 @@ def check_true(name, cond, detail=""):
 class Client:
     def __init__(self, base):
         self.base = base
+        self.cookies = {}
+        self.last_set_cookie = None
 
-    def call(self, path, method="GET", body=None, voter=None, headers=None, raw=False):
+    def call(self, path, method="GET", body=None, voter=None, headers=None, raw=False, use_cookies=True):
         h = dict(headers or {})
         if voter:
             h["X-Voter-Id"] = voter
+        if use_cookies and self.cookies:
+            h["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
         data = None
         if body is not None:
             data = json.dumps(body).encode("utf-8")
@@ -65,6 +69,19 @@ class Client:
             raw_body = e.read()
             status = e.code
             resp_headers = dict(e.headers)
+        set_cookie = None
+        for key, value in resp_headers.items():
+            if key.lower() == "set-cookie":
+                set_cookie = value
+        self.last_set_cookie = set_cookie
+        if set_cookie:
+            pair = set_cookie.split(";")[0]
+            name, _, value = pair.partition("=")
+            name = name.strip()
+            if "max-age=0" in set_cookie.lower() or not value.strip():
+                self.cookies.pop(name, None)
+            else:
+                self.cookies[name] = value.strip()
         if raw:
             return status, raw_body, resp_headers
         try:
@@ -75,7 +92,9 @@ class Client:
 
 def start_server(db_path=None, **kwargs):
     db = db_path or pathlib.Path(tempfile.mktemp(suffix=".db", prefix="pick-api-"))
-    srv = create_server(0, db, fresh=True, **kwargs)
+    options = {"turnstile_secret": "", "turnstile_site_key": "", "admin_username": "", "admin_password": ""}
+    options.update(kwargs)
+    srv = create_server(0, db, fresh=True, **options)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, Client(f"http://127.0.0.1:{srv.server_address[1]}"), db
 
@@ -345,7 +364,169 @@ def main():
     srv2.shutdown()
     srv2.server_close()
 
-    for p in (db, db2):
+    print("\n[11. 관리자 인증(아이디+비밀번호) · 401 보호]")
+    ADMIN_USER = "fly9496"
+    ADMIN_PW = "local-admin-test-pw"
+    srv3, c3, db3 = start_server(admin_username=ADMIN_USER, admin_password=ADMIN_PW)
+
+    for path in ("/api/admin/me", "/api/admin/overview", "/api/admin/reports", "/api/admin/questions", "/api/admin/comments"):
+        s, d = c3.call(path)
+        check(f"비로그인 {path} 401", s, 401)
+        check(f"비로그인 {path} 코드", d.get("error"), "unauthorized")
+    s, d = c3.call("/api/admin/questions/1", "DELETE", {})
+    check("비로그인 질문 삭제 401", s, 401)
+    s, d = c3.call("/api/admin/login", "POST", {"username": ADMIN_USER, "password": "wrong-password-1"})
+    check("틀린 비밀번호 로그인 401", s, 401)
+    check("틀린 비밀번호 코드", d.get("error"), "wrong_credentials")
+    check("실패 시 쿠키 없음", c3.cookies, {})
+    s, d = c3.call("/api/admin/login", "POST", {"username": "nobody", "password": ADMIN_PW})
+    check("틀린 아이디 로그인 401", s, 401)
+    s, d = c3.call("/api/admin/login", "POST", {"username": ADMIN_USER})
+    check("비밀번호 누락 400", s, 400)
+    s, d = c3.call("/api/admin/login", "POST", {"username": ADMIN_USER, "password": ADMIN_PW})
+    check("올바른 로그인 200", s, 200)
+    check("로그인 authenticated", d.get("authenticated"), True)
+    check_true("세션 쿠키 HttpOnly", "pick_admin=" in (c3.last_set_cookie or "") and "HttpOnly" in (c3.last_set_cookie or ""), c3.last_set_cookie or "")
+    check_true("세션 쿠키 SameSite=Strict", "SameSite=Strict" in (c3.last_set_cookie or ""))
+    check_true("세션 쿠키 Path=/", "Path=/" in (c3.last_set_cookie or ""))
+    check_true("쿠키에 비밀번호 미포함", ADMIN_PW not in (c3.last_set_cookie or ""))
+    s, d = c3.call("/api/admin/me")
+    check("로그인 후 me 200", s, 200)
+    check("me authenticated", d.get("authenticated"), True)
+    s, d = c3.call("/api/admin/overview")
+    check("overview 200", s, 200)
+    check("overview 질문 28", d["stats"]["questionCount"], 28)
+    check("overview 공개 질문 28", d["stats"]["activeQuestionCount"], 28)
+    check("overview 투표 8945", d["stats"]["voteCount"], 8945)
+    check("overview 댓글 85", d["stats"]["commentCount"], 85)
+    check("overview 최종후기 26", d["stats"]["finalCount"], 26)
+    check("overview 미처리 신고 0", d["stats"]["openReportCount"], 0)
+
+    print("\n[12. 신고 목록 · 처리(숨김/삭제/무시)]")
+    s, d = c3.call("/api/questions/6/report", "POST", {"reason": "spam", "detail": "광고 링크가 있는 것 같아요"}, voter=V("admrep1"))
+    check("질문 6 신고 접수", s, 201)
+    s, d = c3.call("/api/comments/1/report", "POST", {"reason": "abuse", "detail": "욕설이 있어요"}, voter=V("admrep2"))
+    check("댓글 1 신고 접수", s, 201)
+    s, d = c3.call("/api/admin/reports?status=open")
+    check("미처리 신고 2건", len(d["reports"]), 2)
+    check("신고 카운트 open", d["counts"]["open"], 2)
+    q_report = next(r for r in d["reports"] if r["targetType"] == "question")
+    c_report = next(r for r in d["reports"] if r["targetType"] == "comment")
+    check("질문 신고 대상 라벨", q_report["targetLabel"], "질문")
+    check_true("질문 신고에 질문 본문 포함", len(q_report["question"]["question"]) > 5, q_report["question"]["question"])
+    check("신고 사유 라벨", q_report["reasonLabel"], "광고·스팸")
+    check_true("댓글 신고에 댓글 본문 포함", len(c_report["comment"]["body"]) > 1, c_report["comment"]["body"])
+    check("같은 대상 신고 수 1", q_report["reportCount"], 1)
+
+    s, d = c3.call(f"/api/admin/reports/{c_report['id']}/resolve", "POST", {"action": "hide"})
+    check("댓글 신고 숨김 처리 200", s, 200)
+    check("댓글 신고 상태 resolved", d["status"], "resolved")
+    s, d = c3.call("/api/questions/1")
+    check_true("숨긴 댓글은 공개 상세에서 제외", all(x["id"] != 1 for x in d["question"]["comments"]))
+    s, d = c3.call("/api/admin/comments?status=hidden")
+    check_true("댓글 관리 숨김 목록에 포함", any(c["id"] == 1 for c in d["comments"]))
+    s, d = c3.call(f"/api/admin/reports/{q_report['id']}/resolve", "POST", {"action": "delete"})
+    check("질문 신고 삭제 처리 200", s, 200)
+    s, d = c3.call("/api/questions/6")
+    check("삭제된 질문 공개 404", s, 404)
+    s, d = c3.call("/api/admin/reports?status=resolved")
+    check("처리된 신고 2건", len(d["reports"]), 2)
+    check("미처리 신고 0건", c3.call("/api/admin/reports?status=open")[1]["counts"]["open"], 0)
+
+    s, d = c3.call("/api/questions/7/report", "POST", {"reason": "other", "detail": "확인 부탁해요"}, voter=V("admrep3"))
+    check("질문 7 신고 접수", s, 201)
+    open7 = c3.call("/api/admin/reports?status=open")[1]["reports"][0]
+    s, d = c3.call(f"/api/admin/reports/{open7['id']}/resolve", "POST", {"action": "dismiss"})
+    check("신고 무시 200", s, 200)
+    check("무시됨 상태", d["status"], "dismissed")
+    s, d = c3.call("/api/questions/7")
+    check("무시한 대상 질문은 유지", s, 200)
+    s, d = c3.call(f"/api/admin/reports/{open7['id']}/resolve", "POST", {"action": "nonsense"})
+    check("잘못된 처리 방식 400", s, 400)
+    s, d = c3.call("/api/admin/reports/99999/resolve", "POST", {"action": "dismiss"})
+    check("없는 신고 404", s, 404)
+
+    print("\n[13. 질문 숨김 · 복구 · 삭제]")
+    s, d = c3.call("/api/admin/questions")
+    check("질문 관리 28건", len(d["questions"]), 28)
+    check_true("질문 관리에 상태 포함", all(q["status"] in ("active", "hidden", "deleted") for q in d["questions"]))
+    s, d = c3.call("/api/admin/questions?search=" + urllib.parse.quote("알뜰폰"))
+    check_true("질문 검색 결과 있음", len(d["questions"]) >= 1, str(len(d["questions"])))
+    check_true("검색 결과 모두 키워드 포함", all("알뜰폰" in (q["question"] + q["optionA"]["name"] + q["optionB"]["name"] + q["context"]) for q in d["questions"]))
+    s, d = c3.call("/api/admin/questions?status=bogus")
+    check("잘못된 질문 상태 400", s, 400)
+
+    s, d = c3.call("/api/admin/questions/5/hide", "POST", {})
+    check("질문 5 숨김 200", s, 200)
+    check("질문 5 상태 hidden", d["status"], "hidden")
+    s, d = c3.call("/api/questions/5")
+    check("숨긴 질문 공개 404", s, 404)
+    s, d = c3.call("/api/admin/questions?status=hidden")
+    check_true("숨김 목록에 질문 5", any(q["id"] == 5 for q in d["questions"]))
+    s, d = c3.call("/api/admin/questions/5/restore", "POST", {})
+    check("질문 5 복구 200", s, 200)
+    s, d = c3.call("/api/questions/5")
+    check("복구된 질문 공개 200", s, 200)
+    s, d = c3.call("/api/admin/questions/5", "DELETE", {})
+    check("질문 5 삭제 200", s, 200)
+    s, d = c3.call("/api/questions/5")
+    check("삭제된 질문 공개 404", s, 404)
+    s, d = c3.call("/api/admin/questions/5/restore", "POST", {})
+    check("삭제된 질문 복구 409", s, 409)
+    s, d = c3.call("/api/admin/questions/99999/hide", "POST", {})
+    check("없는 질문 숨김 404", s, 404)
+    s, d = c3.call("/api/admin/questions?status=deleted")
+    check_true("삭제 목록에 5·6", {5, 6}.issubset({q["id"] for q in d["questions"]}), str([q["id"] for q in d["questions"]]))
+
+    print("\n[14. 댓글 목록 · 숨김 · 복구 · 삭제]")
+    s, d = c3.call("/api/admin/comments")
+    check("댓글 관리 전체 85건", len(d["comments"]), 60)
+    check("댓글 관리 총 건수 85", d["total"], 85)
+    s, d = c3.call("/api/admin/comments?limit=200")
+    check("limit=200 이면 85건 전부", len(d["comments"]), 85)
+    check_true("댓글 관리에 질문 제목 포함", all(c["question"] for c in d["comments"]))
+    s, d = c3.call("/api/admin/comments?search=" + urllib.parse.quote("알뜰폰"))
+    check_true("댓글 검색 동작", isinstance(d["comments"], list))
+    s, d = c3.call("/api/admin/comments/2/hide", "POST", {})
+    check("댓글 2 숨김 200", s, 200)
+    s, d = c3.call("/api/questions/1")
+    check_true("숨긴 댓글 2 공개 제외", all(x["id"] != 2 for x in d["question"]["comments"]))
+    s, d = c3.call("/api/admin/comments/2/restore", "POST", {})
+    check("댓글 2 복구 200", s, 200)
+    s, d = c3.call("/api/questions/1")
+    check_true("복구된 댓글 2 공개 노출", any(x["id"] == 2 for x in d["question"]["comments"]))
+    s, d = c3.call("/api/admin/comments/2", "DELETE", {})
+    check("댓글 2 삭제 200", s, 200)
+    s, d = c3.call("/api/admin/comments/2/hide", "POST", {})
+    check("삭제된 댓글 조작 404", s, 404)
+    s, d = c3.call("/api/admin/comments?limit=200")
+    check("댓글 삭제 후 84건", len(d["comments"]), 84)
+
+    print("\n[15. 로그아웃 · 미설정 서버]")
+    s, d = c3.call("/api/admin/logout", "POST", {})
+    check("로그아웃 200", s, 200)
+    check_true("로그아웃 쿠키 만료", "Max-Age=0" in (c3.last_set_cookie or ""), c3.last_set_cookie or "")
+    check("로그아웃 후 쿠키 제거", c3.cookies, {})
+    s, d = c3.call("/api/admin/me")
+    check("로그아웃 후 me 401", s, 401)
+    stale = {"Cookie": "pick_admin=forged.token"}
+    s, d = c3.call("/api/admin/overview", headers=stale, use_cookies=False)
+    check("위조 쿠키 401", s, 401)
+
+    srv4, c4, db4 = start_server()
+    s, d = c4.call("/api/admin/login", "POST", {"username": ADMIN_USER, "password": ADMIN_PW})
+    check("관리자 미설정 로그인 503", s, 503)
+    check("관리자 미설정 코드", d.get("error"), "admin_not_configured")
+    srv4.shutdown()
+    srv4.server_close()
+
+    srv3.shutdown()
+    srv3.server_close()
+
+    for p in (db, db2, db4):
+        for suffix in ("", "-wal", "-shm"):
+            pathlib.Path(str(p) + suffix).unlink(missing_ok=True)
+    for p in (db3,):
         for suffix in ("", "-wal", "-shm"):
             pathlib.Path(str(p) + suffix).unlink(missing_ok=True)
 

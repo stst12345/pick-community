@@ -11,8 +11,10 @@ Cloudflare Pages Functions(`functions/api/[[path]].js`)와 같은 엔드포인�
 from __future__ import annotations
 
 import argparse
+import base64
 import functools
 import hashlib
+import hmac
 import html
 import json
 import mimetypes
@@ -57,6 +59,25 @@ BAD_PATTERNS = (
 )
 VOTER_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 PASSWORD_RE = re.compile(r"^\d{4}$")
+
+ADMIN_COOKIE = "pick_admin"
+ADMIN_SESSION_TTL = 60 * 60 * 12  # 12시간
+REPORT_REASON_LABELS = {
+    "spam": "광고·스팸",
+    "abuse": "욕설·비방",
+    "false": "허위·오해",
+    "other": "기타",
+}
+ADMIN_QUESTION_SELECT = """
+SELECT q.*,
+  (SELECT COUNT(*) FROM votes v WHERE v.question_id = q.id AND v.choice = 'A') AS votes_a,
+  (SELECT COUNT(*) FROM votes v WHERE v.question_id = q.id AND v.choice = 'B') AS votes_b,
+  (SELECT COUNT(*) FROM votes v WHERE v.question_id = q.id) AS total_votes,
+  (SELECT COUNT(*) FROM comments c WHERE c.question_id = q.id AND c.is_hidden = 0) AS comment_count,
+  (SELECT COUNT(*) FROM comments c WHERE c.question_id = q.id AND c.is_hidden = 1) AS hidden_comment_count,
+  (SELECT COUNT(*) FROM reports r WHERE r.question_id = q.id AND r.status = 'open') AS open_report_count
+FROM questions q
+"""
 
 
 # ───────────────────────────── 공통 유틸 ─────────────────────────────
@@ -151,6 +172,164 @@ def final_json(row) -> dict | None:
 
 def category_label(key: str) -> str:
     return CATEGORY_LABELS.get(key, key)
+
+
+# ───────────────────────────── 관리자 세션 ─────────────────────────────
+# 비밀번호는 서버 환경변수(ADMIN_USERNAME·ADMIN_PASSWORD)에만 두고,
+# 로그인하면 그 값으로 서명한 HttpOnly 세션 쿠키를 발급한다(서버 저장소 없음).
+
+def admin_configured(username: str, password: str) -> bool:
+    return bool(username and len(username.strip()) >= 3 and password and len(password) >= 8)
+
+
+def admin_password_matches(username: str, password: str, given_user, given_pass) -> bool:
+    if not admin_configured(username, password):
+        return False
+    if not isinstance(given_user, str) or not isinstance(given_pass, str):
+        return False
+    given_user = given_user.strip()
+    if not given_user or not given_pass:
+        return False
+    user_ok = hmac.compare_digest(
+        hashlib.sha256(f"admin-user:{given_user}".encode("utf-8")).digest(),
+        hashlib.sha256(f"admin-user:{username.strip()}".encode("utf-8")).digest(),
+    )
+    pass_ok = hmac.compare_digest(
+        hashlib.sha256(f"admin-pass:{given_pass}".encode("utf-8")).digest(),
+        hashlib.sha256(f"admin-pass:{password}".encode("utf-8")).digest(),
+    )
+    return user_ok and pass_ok
+
+
+def b64url_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def b64url_decode(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def admin_session_key(username: str, password: str) -> bytes:
+    return f"{username}|{password}|pick-admin-session-v1".encode("utf-8")
+
+
+def create_admin_token(username: str, password: str) -> str:
+    now = int(datetime.now(timezone.utc).timestamp())
+    payload = b64url_encode(json.dumps(
+        {"v": 1, "sub": "admin", "iat": now, "exp": now + ADMIN_SESSION_TTL},
+        separators=(",", ":"),
+    ).encode("utf-8"))
+    sig = hmac.new(admin_session_key(username, password), payload.encode("ascii"), hashlib.sha256).digest()
+    return f"{payload}.{b64url_encode(sig)}"
+
+
+def verify_admin_token(username: str, password: str, token) -> dict | None:
+    if not isinstance(token, str) or token.count(".") != 1:
+        return None
+    payload, sig = token.split(".")
+    try:
+        given = b64url_decode(sig)
+    except Exception:
+        return None
+    expected = hmac.new(admin_session_key(username, password), payload.encode("ascii"), hashlib.sha256).digest()
+    if not hmac.compare_digest(expected, given):
+        return None
+    try:
+        data = json.loads(b64url_decode(payload).decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or data.get("sub") != "admin":
+        return None
+    exp = data.get("exp")
+    if not isinstance(exp, (int, float)):
+        return None
+    if exp <= datetime.now(timezone.utc).timestamp():
+        return None
+    return data
+
+
+def parse_cookies(header: str | None) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if not header:
+        return out
+    for part in header.split(";"):
+        idx = part.find("=")
+        if idx < 0:
+            continue
+        key = part[:idx].strip()
+        if not key or key in out:
+            continue
+        out[key] = part[idx + 1:].strip()
+    return out
+
+
+def like_term(value: str) -> str:
+    escaped = re.sub(r"([\\%_])", r"\\\1", str(value))
+    return f"%{escaped}%"
+
+
+def admin_question_obj(row) -> dict:
+    return {
+        "id": row["id"],
+        "question": row["question"],
+        "category": row["category"],
+        "categoryLabel": category_label(row["category"]),
+        "optionA": {"name": row["option_a_name"], "detail": row["option_a_detail"]},
+        "optionB": {"name": row["option_b_name"], "detail": row["option_b_detail"]},
+        "context": row["context"],
+        "status": row["status"],
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
+        "votesA": int(row["votes_a"] or 0),
+        "votesB": int(row["votes_b"] or 0),
+        "totalVotes": int(row["total_votes"] or 0),
+        "commentCount": int(row["comment_count"] or 0),
+        "hiddenCommentCount": int(row["hidden_comment_count"] or 0),
+        "openReportCount": int(row["open_report_count"] or 0),
+    }
+
+
+def admin_comment_obj(row) -> dict:
+    return {
+        "id": row["id"],
+        "questionId": row["question_id"],
+        "question": row["q_question"] or "",
+        "questionStatus": row["q_status"] or "active",
+        "choice": row["choice"],
+        "body": row["body"],
+        "authorNick": row["author_nick"],
+        "likes": int(row["likes"] or 0),
+        "isHidden": int(row["is_hidden"]) == 1,
+        "createdAt": row["created_at"],
+    }
+
+
+def admin_report_obj(row) -> dict:
+    is_comment = row["comment_id"] is not None
+    return {
+        "id": row["id"],
+        "targetType": "comment" if is_comment else "question",
+        "targetLabel": "댓글" if is_comment else "질문",
+        "questionId": row["question_id"],
+        "commentId": row["comment_id"] if is_comment else None,
+        "reason": row["reason"],
+        "reasonLabel": REPORT_REASON_LABELS.get(row["reason"], row["reason"]),
+        "detail": row["detail"] or "",
+        "status": row["status"],
+        "createdAt": row["created_at"],
+        "question": {
+            "id": row["question_id"],
+            "question": row["q_question"] or "",
+            "status": row["q_status"] or "active",
+            "categoryLabel": category_label(row["q_category"]) if row["q_category"] else "",
+        },
+        "comment": ({
+            "id": row["comment_id"],
+            "body": row["c_body"] or "",
+            "isHidden": int(row["c_hidden"] or 0) == 1,
+        } if is_comment else None),
+        "reportCount": int(row["same_target_open"] or 0),
+    }
 
 
 # ───────────────────────────── DB 초기화 ─────────────────────────────
@@ -379,11 +558,15 @@ class PickServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
     def __init__(self, addr, handler, db_path: pathlib.Path, public_dir: pathlib.Path,
-                 turnstile_secret: str = "", turnstile_site_key: str = "", quiet: bool = True):
+                 turnstile_secret: str | None = None, turnstile_site_key: str | None = None,
+                 quiet: bool = True, admin_username: str | None = None,
+                 admin_password: str | None = None):
         self.db_path = db_path
         self.public_dir = public_dir
-        self.turnstile_secret = turnstile_secret or os.environ.get("TURNSTILE_SECRET_KEY", "")
-        self.turnstile_site_key = turnstile_site_key or os.environ.get("TURNSTILE_SITE_KEY", "")
+        self.turnstile_secret = os.environ.get("TURNSTILE_SECRET_KEY", "") if turnstile_secret is None else turnstile_secret
+        self.turnstile_site_key = os.environ.get("TURNSTILE_SITE_KEY", "") if turnstile_site_key is None else turnstile_site_key
+        self.admin_username = os.environ.get("ADMIN_USERNAME", "") if admin_username is None else admin_username
+        self.admin_password = os.environ.get("ADMIN_PASSWORD", "") if admin_password is None else admin_password
         self.quiet = quiet
         super().__init__(addr, handler)
 
@@ -419,7 +602,7 @@ class Handler(SimpleHTTPRequestHandler):
         c.execute("PRAGMA foreign_keys = ON")
         return c
 
-    def send_json(self, status: int, payload: dict):
+    def send_json(self, status: int, payload: dict, headers: dict | None = None):
         data = json_dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -427,6 +610,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         self.end_headers()
         self.wfile.write(data)
 
@@ -513,6 +698,316 @@ class Handler(SimpleHTTPRequestHandler):
             row["password_hash"], hash_password(password, row["password_salt"])
         )
 
+    # ── 관리자 ──
+    def admin_cookie_header(self, token: str, max_age: int) -> str:
+        secure = self.headers.get("X-Forwarded-Proto") == "https"
+        parts = [f"{ADMIN_COOKIE}={token}", "Path=/", "HttpOnly", "SameSite=Strict", f"Max-Age={max_age}"]
+        if secure:
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def admin_session(self) -> dict | None:
+        token = parse_cookies(self.headers.get("Cookie")).get(ADMIN_COOKIE)
+        return verify_admin_token(self.server.admin_username, self.server.admin_password, token)
+
+    def handle_admin(self, method: str, path: str):
+        if method == "POST" and path == "/api/admin/login":
+            return self.admin_login()
+        if method == "POST" and path == "/api/admin/logout":
+            return self.send_json(
+                200,
+                {"ok": True, "authenticated": False, "message": "로그아웃했어요."},
+                headers={"Set-Cookie": self.admin_cookie_header("", 0)},
+            )
+        session = self.admin_session()
+        if not session:
+            return self.error_json(401, "unauthorized", "관리자 로그인이 필요해요.")
+
+        qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        conn = self.conn()
+        try:
+            if method == "GET" and path == "/api/admin/me":
+                expires = datetime.fromtimestamp(session["exp"], timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                return self.send_json(200, {"ok": True, "authenticated": True, "expiresAt": expires})
+            if method == "GET" and path == "/api/admin/overview":
+                return self.send_json(200, {"ok": True, "stats": self.admin_overview(conn)})
+            if method == "GET" and path == "/api/admin/reports":
+                return self.admin_reports(conn, qs)
+            m = re.fullmatch(r"/api/admin/reports/(\d+)/resolve", path)
+            if m and method == "POST":
+                return self.admin_resolve_report(conn, int(m.group(1)))
+            if method == "GET" and path == "/api/admin/questions":
+                return self.admin_questions(conn, qs)
+            m = re.fullmatch(r"/api/admin/questions/(\d+)/(hide|restore)", path)
+            if m and method == "POST":
+                return self.admin_set_question_status(conn, int(m.group(1)), "hidden" if m.group(2) == "hide" else "active")
+            m = re.fullmatch(r"/api/admin/questions/(\d+)", path)
+            if m and method == "DELETE":
+                return self.admin_set_question_status(conn, int(m.group(1)), "deleted")
+            if method == "GET" and path == "/api/admin/comments":
+                return self.admin_comments(conn, qs)
+            m = re.fullmatch(r"/api/admin/comments/(\d+)/(hide|restore)", path)
+            if m and method == "POST":
+                return self.admin_set_comment_hidden(conn, int(m.group(1)), m.group(2) == "hide")
+            m = re.fullmatch(r"/api/admin/comments/(\d+)", path)
+            if m and method == "DELETE":
+                return self.admin_delete_comment(conn, int(m.group(1)))
+            return self.error_json(404, "not_found", "없는 관리자 API 주소예요.")
+        finally:
+            conn.close()
+
+    def admin_login(self):
+        username, password = self.server.admin_username, self.server.admin_password
+        if not admin_configured(username, password):
+            return self.error_json(503, "admin_not_configured", "관리자 계정(아이디·비밀번호)이 아직 설정되지 않았어요.")
+        body = self.read_json()
+        if body is None:
+            return
+        given_user, given_pass = body.get("username"), body.get("password")
+        if not isinstance(given_user, str) or not given_user.strip() or not isinstance(given_pass, str) or not given_pass:
+            return self.error_json(400, "validation", "아이디와 비밀번호를 모두 입력해 주세요.")
+        ckey = self.client_key("admin-login")
+        conn = self.conn()
+        try:
+            if not self.check_rate(conn, ckey, "admin_login", 10, 600):
+                return self.error_json(429, "rate_limited", "로그인 시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요.")
+            if not admin_password_matches(username, password, given_user, given_pass):
+                self.record_rate(conn, ckey, "admin_login")
+                conn.commit()
+                return self.error_json(401, "wrong_credentials", "아이디 또는 비밀번호가 맞지 않아요.")
+        finally:
+            conn.close()
+        token = create_admin_token(username, password)
+        return self.send_json(
+            200,
+            {"ok": True, "authenticated": True, "message": "로그인했어요."},
+            headers={"Set-Cookie": self.admin_cookie_header(token, ADMIN_SESSION_TTL)},
+        )
+
+    def admin_overview(self, conn) -> dict:
+        row = conn.execute(
+            """
+            SELECT
+              (SELECT COUNT(*) FROM questions) AS question_count,
+              (SELECT COUNT(*) FROM questions WHERE status = 'active') AS active_count,
+              (SELECT COUNT(*) FROM questions WHERE status = 'hidden') AS hidden_count,
+              (SELECT COUNT(*) FROM questions WHERE status = 'deleted') AS deleted_count,
+              (SELECT COUNT(*) FROM votes v JOIN questions q ON q.id = v.question_id WHERE q.status = 'active') AS vote_count,
+              (SELECT COUNT(*) FROM comments c JOIN questions q ON q.id = c.question_id WHERE c.is_hidden = 0 AND q.status = 'active') AS comment_count,
+              (SELECT COUNT(*) FROM comments WHERE is_hidden = 1) AS hidden_comment_count,
+              (SELECT COUNT(*) FROM reports WHERE status = 'open') AS open_report_count,
+              (SELECT COUNT(*) FROM reports WHERE status IN ('resolved', 'dismissed')) AS done_report_count,
+              (SELECT COUNT(*) FROM reports) AS report_count,
+              (SELECT COUNT(*) FROM final_reviews) AS final_count
+            """
+        ).fetchone()
+        return {
+            "questionCount": int(row["question_count"]),
+            "activeQuestionCount": int(row["active_count"]),
+            "hiddenQuestionCount": int(row["hidden_count"]),
+            "deletedQuestionCount": int(row["deleted_count"]),
+            "voteCount": int(row["vote_count"]),
+            "commentCount": int(row["comment_count"]),
+            "hiddenCommentCount": int(row["hidden_comment_count"]),
+            "openReportCount": int(row["open_report_count"]),
+            "doneReportCount": int(row["done_report_count"]),
+            "reportCount": int(row["report_count"]),
+            "finalCount": int(row["final_count"]),
+        }
+
+    def admin_reports(self, conn, qs):
+        status = (qs.get("status") or ["open"])[0]
+        if status not in ("open", "resolved", "all", "dismissed"):
+            return self.error_json(400, "invalid_status", "신고 상태 필터가 올바르지 않아요.")
+        where = {
+            "open": "r.status = 'open'",
+            "resolved": "r.status IN ('resolved', 'dismissed')",
+            "dismissed": "r.status = 'dismissed'",
+        }.get(status, "1 = 1")
+        try:
+            limit = int((qs.get("limit") or ["100"])[0])
+        except ValueError:
+            limit = 100
+        limit = max(1, min(limit, 200))
+        rows = conn.execute(
+            f"""
+            SELECT r.*, q.question AS q_question, q.status AS q_status, q.category AS q_category,
+              c.body AS c_body, c.is_hidden AS c_hidden,
+              (SELECT COUNT(*) FROM reports r2 WHERE r2.status = 'open'
+                 AND r2.question_id = r.question_id
+                 AND COALESCE(r2.comment_id, 0) = COALESCE(r.comment_id, 0)) AS same_target_open
+            FROM reports r
+            JOIN questions q ON q.id = r.question_id
+            LEFT JOIN comments c ON c.id = r.comment_id
+            WHERE {where}
+            ORDER BY r.created_at DESC, r.id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        counts = conn.execute(
+            """
+            SELECT
+              (SELECT COUNT(*) FROM reports WHERE status = 'open') AS open_count,
+              (SELECT COUNT(*) FROM reports WHERE status IN ('resolved', 'dismissed')) AS done_count,
+              (SELECT COUNT(*) FROM reports) AS total_count
+            """
+        ).fetchone()
+        return self.send_json(200, {
+            "ok": True,
+            "status": status,
+            "reports": [admin_report_obj(r) for r in rows],
+            "counts": {
+                "open": int(counts["open_count"]),
+                "resolved": int(counts["done_count"]),
+                "all": int(counts["total_count"]),
+            },
+        })
+
+    def admin_resolve_report(self, conn, rid: int):
+        body = self.read_json()
+        if body is None:
+            return
+        action = body.get("action") or "dismiss"
+        if action not in ("dismiss", "hide", "delete"):
+            return self.error_json(400, "invalid_action", "처리 방식을 고를 수 없어요.")
+        report = conn.execute("SELECT * FROM reports WHERE id = ?", (rid,)).fetchone()
+        if not report:
+            return self.error_json(404, "not_found", "신고를 찾을 수 없어요.")
+        is_comment = report["comment_id"] is not None
+        now = utc_now()
+        if action == "hide":
+            if is_comment:
+                conn.execute("UPDATE comments SET is_hidden = 1 WHERE id = ?", (report["comment_id"],))
+            else:
+                conn.execute("UPDATE questions SET status = 'hidden', updated_at = ? WHERE id = ?", (now, report["question_id"]))
+        if action == "delete":
+            if is_comment:
+                conn.execute("DELETE FROM comments WHERE id = ?", (report["comment_id"],))
+            else:
+                conn.execute("UPDATE questions SET status = 'deleted', updated_at = ? WHERE id = ?", (now, report["question_id"]))
+        next_status = "dismissed" if action == "dismiss" else "resolved"
+        conn.execute("UPDATE reports SET status = ? WHERE id = ?", (next_status, rid))
+        if action != "dismiss":
+            conn.execute(
+                "UPDATE reports SET status = 'resolved' "
+                "WHERE status = 'open' AND question_id = ? AND COALESCE(comment_id, 0) = COALESCE(?, 0)",
+                (report["question_id"], report["comment_id"] if is_comment else None),
+            )
+        conn.commit()
+        messages = {
+            "dismiss": "신고를 무시하고 닫았어요.",
+            "hide": "댓글을 숨기고 신고를 처리했어요." if is_comment else "질문을 숨기고 신고를 처리했어요.",
+            "delete": "댓글을 삭제하고 신고를 처리했어요." if is_comment else "질문을 삭제하고 신고를 처리했어요.",
+        }
+        return self.send_json(200, {
+            "ok": True, "resolved": True, "action": action,
+            "status": next_status, "message": messages[action],
+        })
+
+    def admin_questions(self, conn, qs):
+        status = (qs.get("status") or ["all"])[0]
+        if status not in ("all", "active", "hidden", "deleted"):
+            return self.error_json(400, "invalid_status", "질문 상태 필터가 올바르지 않아요.")
+        search = clean_line((qs.get("search") or [""])[0], 60) or ""
+        params: list = []
+        where = "1 = 1"
+        if status != "all":
+            where += " AND q.status = ?"
+            params.append(status)
+        if search:
+            where += " AND (q.question LIKE ? ESCAPE '\\' OR q.option_a_name LIKE ? ESCAPE '\\' OR q.option_b_name LIKE ? ESCAPE '\\' OR q.context LIKE ? ESCAPE '\\')"
+            term = like_term(search)
+            params.extend([term, term, term, term])
+        try:
+            limit = int((qs.get("limit") or ["60"])[0])
+        except ValueError:
+            limit = 60
+        limit = max(1, min(limit, 200))
+        rows = conn.execute(
+            ADMIN_QUESTION_SELECT + f" WHERE {where} ORDER BY q.created_at DESC, q.id DESC LIMIT ?",
+            (*params, limit),
+        ).fetchall()
+        total = conn.execute(f"SELECT COUNT(*) FROM questions q WHERE {where}", tuple(params)).fetchone()[0]
+        return self.send_json(200, {
+            "ok": True, "status": status, "search": search,
+            "questions": [admin_question_obj(r) for r in rows],
+            "total": int(total), "limit": limit,
+        })
+
+    def admin_set_question_status(self, conn, qid: int, next_status: str):
+        row = conn.execute("SELECT id, status FROM questions WHERE id = ?", (qid,)).fetchone()
+        if not row:
+            return self.error_json(404, "not_found", "질문을 찾을 수 없어요.")
+        if next_status != "deleted" and row["status"] == "deleted":
+            return self.error_json(409, "already_deleted", "삭제된 질문은 되살릴 수 없어요.")
+        conn.execute("UPDATE questions SET status = ?, updated_at = ? WHERE id = ?", (next_status, utc_now(), qid))
+        conn.commit()
+        messages = {"active": "질문을 다시 공개했어요.", "hidden": "질문을 숨겼어요.", "deleted": "질문을 삭제했어요."}
+        return self.send_json(200, {"ok": True, "id": qid, "status": next_status, "message": messages[next_status]})
+
+    def admin_comments(self, conn, qs):
+        status = (qs.get("status") or ["all"])[0]
+        if status not in ("all", "visible", "hidden"):
+            return self.error_json(400, "invalid_status", "댓글 상태 필터가 올바르지 않아요.")
+        search = clean_line((qs.get("search") or [""])[0], 60) or ""
+        params: list = []
+        where = "1 = 1"
+        if status == "visible":
+            where += " AND c.is_hidden = 0"
+        if status == "hidden":
+            where += " AND c.is_hidden = 1"
+        if search:
+            where += " AND (c.body LIKE ? ESCAPE '\\' OR q.question LIKE ? ESCAPE '\\')"
+            term = like_term(search)
+            params.extend([term, term])
+        try:
+            qid = int((qs.get("questionId") or ["0"])[0])
+        except ValueError:
+            qid = 0
+        if qid > 0:
+            where += " AND c.question_id = ?"
+            params.append(qid)
+        try:
+            limit = int((qs.get("limit") or ["60"])[0])
+        except ValueError:
+            limit = 60
+        limit = max(1, min(limit, 200))
+        rows = conn.execute(
+            f"SELECT c.*, q.question AS q_question, q.status AS q_status "
+            f"FROM comments c JOIN questions q ON q.id = c.question_id WHERE {where} "
+            f"ORDER BY c.created_at DESC, c.id DESC LIMIT ?",
+            (*params, limit),
+        ).fetchall()
+        total = conn.execute(
+            f"SELECT COUNT(*) FROM comments c JOIN questions q ON q.id = c.question_id WHERE {where}",
+            tuple(params),
+        ).fetchone()[0]
+        return self.send_json(200, {
+            "ok": True, "status": status, "search": search,
+            "comments": [admin_comment_obj(r) for r in rows],
+            "total": int(total), "limit": limit,
+        })
+
+    def admin_set_comment_hidden(self, conn, cid: int, hidden: bool):
+        row = conn.execute("SELECT id FROM comments WHERE id = ?", (cid,)).fetchone()
+        if not row:
+            return self.error_json(404, "not_found", "댓글을 찾을 수 없어요.")
+        conn.execute("UPDATE comments SET is_hidden = ? WHERE id = ?", (1 if hidden else 0, cid))
+        conn.commit()
+        return self.send_json(200, {
+            "ok": True, "id": cid, "isHidden": hidden,
+            "message": "댓글을 숨겼어요." if hidden else "댓글을 다시 공개했어요.",
+        })
+
+    def admin_delete_comment(self, conn, cid: int):
+        row = conn.execute("SELECT id FROM comments WHERE id = ?", (cid,)).fetchone()
+        if not row:
+            return self.error_json(404, "not_found", "댓글을 찾을 수 없어요.")
+        conn.execute("DELETE FROM comments WHERE id = ?", (cid,))
+        conn.commit()
+        return self.send_json(200, {"ok": True, "id": cid, "deleted": True, "message": "댓글을 삭제했어요."})
+
     # ── GET ──
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
@@ -520,6 +1015,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.handle_api_get(path)
         if re.fullmatch(r"/q/\d+/?", path):
             return self.serve_share_page(int(path.strip("/").split("/")[1]))
+        if path in ("/admin", "/admin/"):
+            self.path = "/admin.html"
         if path == "/privacy":
             self.path = "/privacy.html"
         return super().do_GET()
@@ -553,6 +1050,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     # ── API GET ──
     def handle_api_get(self, path: str):
+        if path == "/api/admin" or path.startswith("/api/admin/"):
+            return self.handle_admin("GET", path)
         qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         voter = self.voter_header() or self.voter_from_query()
         conn = self.conn()
@@ -623,6 +1122,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     # ── API write router ──
     def handle_api_write(self, method: str, path: str):
+        if path == "/api/admin" or path.startswith("/api/admin/"):
+            return self.handle_admin(method, path)
         if method == "POST" and path == "/api/questions":
             return self.create_question()
         m = re.fullmatch(r"/api/questions/(\d+)", path)
@@ -1024,12 +1525,14 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 def create_server(port: int = 8788, db_path: pathlib.Path = DEFAULT_DB, fresh: bool = False,
-                  public_dir: pathlib.Path = PUBLIC, turnstile_secret: str = "",
-                  turnstile_site_key: str = "", quiet: bool = True) -> PickServer:
+                  public_dir: pathlib.Path = PUBLIC, turnstile_secret: str | None = None,
+                  turnstile_site_key: str | None = None, quiet: bool = True,
+                  admin_username: str | None = None, admin_password: str | None = None) -> PickServer:
     init_db(db_path, fresh=fresh)
     handler = functools.partial(Handler, public_dir=str(public_dir))
     server = PickServer(("127.0.0.1", port), handler, db_path, public_dir,
-                        turnstile_secret, turnstile_site_key, quiet)
+                        turnstile_secret, turnstile_site_key, quiet,
+                        admin_username, admin_password)
     return server
 
 
@@ -1039,8 +1542,11 @@ def main():
     parser.add_argument("--db", type=pathlib.Path, default=DEFAULT_DB)
     parser.add_argument("--fresh", action="store_true", help="DB를 새로 만들고 schema+seed 적용")
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--admin-username", default="", help="관리자 아이디(기본: ADMIN_USERNAME 환경변수)")
+    parser.add_argument("--admin-password", default="", help="관리자 비밀번호(기본: ADMIN_PASSWORD 환경변수)")
     args = parser.parse_args()
-    server = create_server(args.port, args.db, args.fresh, quiet=not args.verbose)
+    server = create_server(args.port, args.db, args.fresh, quiet=not args.verbose,
+                           admin_username=args.admin_username, admin_password=args.admin_password)
     print(f"⚖️ 픽! 결정소 local: http://127.0.0.1:{args.port}/  (db={args.db})")
     try:
         server.serve_forever()

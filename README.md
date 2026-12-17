@@ -55,7 +55,10 @@ work/pick-community/
 │  ├─ robots.txt / sitemap.xml   # SEO (질문별 /q/1..28 포함)
 │  ├─ ads.txt                    # google.com, pub-3132562341790872, DIRECT
 │  ├─ og-image.png               # 1200×630 공유 카드 이미지
-│  ├─ _headers / _redirects
+│  ├─ admin.html                 # /admin 관리자 페이지 (noindex, 애드센스 없음)
+│  ├─ admin.css                  # 관리자 화면 스타일 (모바일·데스크톱)
+│  ├─ admin.js                   # 로그인·대시보드·신고/질문/댓글 처리 (의존성 0)
+│  ├─ _headers / _redirects      # /admin → /admin.html 리라이트 포함
 ├─ functions/
 │  ├─ api/[[path]].js            # Cloudflare Pages Functions API (D1) — 프로덕션용
 │  └─ q/[id].js                  # 질문별 공유 카드 메타 + /?q=id 이동
@@ -64,9 +67,9 @@ work/pick-community/
 ├─ local_server.py               # 로컬 SQLite D1 에뮬레이션 + 동일 API 계약 서버
 ├─ tools/build_seed.py           # seed.sql 생성기(구조화 데이터)
 ├─ tools/make_og.py              # og-image.png 생성기
-├─ tests/test_api.py             # 로컬 API 왕복 테스트 142건
-├─ tests/test_ui.py              # Chromium UI 종단 테스트 85건 + 스크린샷
-├─ tests/test_functions_js.py    # Functions JS 문법·공통 헬퍼·라우트 패리티 검사
+├─ tests/test_api.py             # 로컬 API 왕복 테스트 231건 (관리자 포함)
+├─ tests/test_ui.py              # Chromium UI 종단 테스트 122건 + 스크린샷
+├─ tests/test_functions_js.py    # Functions JS 문법·공통 헬퍼·라우트 패리티 검사 105건
 ├─ docs/seed-research.md         # web_search 3회 조사 메모와 씨앗 주제 표
 ├─ wrangler.toml                 # Pages + D1 바인딩 설정 (database_id 교체 필요)
 └─ README.md
@@ -100,9 +103,9 @@ LD_LIBRARY_PATH=/workspace/.libs/usr/lib/x86_64-linux-gnu python3 tests/test_ui.
 
 | 테스트 | 결과 | 범위 |
 |---|---:|---|
-| `tests/test_api.py` | **142 / 142 PASS** | health/config, 씨앗 28개·카테고리 7×4·정렬, 상세, 투표·중복 409, 댓글·금칙어·링크·연속 제한 429, 공감·중복, 신고·중복, 질문 검증·허니팟·비밀번호 해시, 연속 등록 3/10분 제한, 수정·최종 후기 저장/수정/삭제, 질문 삭제 후 피드/상세/투표 차단, 공유 페이지 OG 메타, 정적 파일·애드센스 3슬롯, Turnstile 게이트 |
-| `tests/test_ui.py` | **85 / 85 PASS** | 문서·SEO·JSON-LD·광고 placeholder 3곳, 첫 카드가 첫 화면 안에 통째로 표시, 1초 투표 후 71%/29% 막대·표수·베스트 이유·최종 후기 펼침, 새로고침 유지(중복 방지), 필터·정렬, 상세 모달·인아티클 광고 위치·댓글 공감·공유 클립보드·신고, 상세 댓글 작성, `/q/8` 공유 링크 진입, 3칸 질문 작성, 새로고침 후 4자리 비밀번호 잠금 해제·최종 후기·수정·삭제, 모바일 390px 오버플로 0·JS pageerror 0 |
-| `tests/test_functions_js.py` | **61 / 61 PASS** | Functions JS 문법(QuickJS), 공통 검증/금칙어/퍼센트/이스케이프 헬퍼, Python 로컬 서버와 엔드포인트·placeholder 패리티 |
+| `tests/test_api.py` | **231 / 231 PASS** | health/config, 씨앗 28개·카테고리 7×4·정렬, 상세, 투표·중복 409, 댓글·금칙어·링크·연속 제한 429, 공감·중복, 신고·중복, 질문 검증·허니팟·비밀번호 해시, 연속 등록 3/10분 제한, 수정·최종 후기 저장/수정/삭제, 질문 삭제 후 피드/상세/투표 차단, 공유 페이지 OG 메타, 정적 파일·애드센스 3슬롯, Turnstile 게이트 + **관리자 로그인(아이디+비밀번호)·세션 쿠키·401 보호·신고 처리(숨김/삭제/무시)·질문 숨김/복구/삭제·댓글 숨김/복구/삭제·로그아웃·미설정 503** |
+| `tests/test_ui.py` | **122 / 122 PASS** | 문서·SEO·JSON-LD·광고 슬롯, 1초 투표 후 71%/29% 막대·베스트 이유·최종 후기, 새로고침 유지, 필터·정렬, 상세 모달·댓글 공감·공유·신고, 3칸 질문 작성, 질문자 잠금 해제·수정·삭제, 모바일 390px + **관리자 로그인 화면·틀린 비밀번호 오류·대시보드 요약·신고 처리·질문 숨김/복구·검색·댓글 숨김/복구·로그아웃·모바일 390px 오버플로 0** |
+| `tests/test_functions_js.py` | **105 / 105 PASS** | Functions JS 문법(QuickJS), 공통 검증/금칙어/퍼센트/이스케이프/쿠키/상수시간 비교 헬퍼, Python 로컬 서버와 엔드포인트 패리티, **관리자 라우트·noindex·애드센스 미포함·robots 차단 패리티** |
 
 > **검증 범위의 정직한 한계**: 배포 승인 전이므로 실제 Cloudflare D1·Pages Functions·Turnstile 서버 검증·실제 AdSense 송출은 아직 실행하지 않았다. API 왕복은 `local_server.py`(동일 SQL·동일 응답 계약의 SQLite 에뮬레이션)로 검증했고, 프로덕션용 JS Functions는 QuickJS 문법·공통 헬퍼·라우트 패리티까지 검증했다. 배포 시 D1에서 `schema.sql`→`seed.sql`→`/api/health`→질문 1건 생성·투표 스모크 테스트를 반드시 확인해야 한다.
 
@@ -198,9 +201,51 @@ HTTP 상태: 400 검증/금칙어/Turnstile, 403 비밀번호 불일치, 404 없
 
 ---
 
-## 9. 배포 절차 (승인 후 — 아직 실행 안 함)
+## 9. 관리자 페이지 (`/admin`)
 
-### 9-1. Cloudflare D1
+로그인한 운영자만 신고·질문·댓글을 처리하는 페이지. 검색엔진에 노출되지 않도록 `noindex,nofollow` + `robots.txt Disallow: /admin` 이며, 애드센스 스크립트를 넣지 않는다.
+
+### 9-1. 접근 정보
+
+| 항목 | 값 | 두는 곳 |
+|---|---|---|
+| 아이디 | `ADMIN_USERNAME` (`fly9496`) | `wrangler.toml [vars]` / Pages Production 변수 |
+| 비밀번호 | `ADMIN_PASSWORD` (8자 이상) | **Cloudflare Pages Production Secret** (코드·저장소·README에 저장하지 않음) |
+
+- 두 값 중 하나라도 없으면 `/api/admin/login`은 503 `admin_not_configured`를 돌려주고, 다른 `/api/admin/*`는 401이다.
+- 로그인 성공 시 `pick_admin` 쿠키(HttpOnly·SameSite=Strict·Path=/·12시간, https에서 Secure)를 발급한다. 토큰은 `ADMIN_USERNAME|ADMIN_PASSWORD`를 키로 한 HMAC-SHA256 서명이라 서버 세션 저장소가 없다. 비밀번호를 바꾸면 기존 쿠키는 자동으로 무효가 된다.
+- 로그인 시도는 IP 기준 10분에 10회로 제한하고, 실패만 카운트한다(`rate_events` 재사용).
+
+### 9-2. 관리자 API
+
+| 메서드 · 경로 | 설명 |
+|---|---|
+| `POST /api/admin/login` | `{username, password}` 검증 → 세션 쿠키 |
+| `POST /api/admin/logout` | 쿠키 삭제 |
+| `GET /api/admin/me` | 세션 유효 확인(만료 시각 포함) |
+| `GET /api/admin/overview` | 질문(공개/숨김/삭제)·투표·댓글(숨김)·미처리 신고·최종후기 수 |
+| `GET /api/admin/reports?status=open\|resolved\|all` | 신고 목록 + 대상 질문·댓글 본문, 같은 대상 신고 건수 |
+| `POST /api/admin/reports/:id/resolve` | `{action: "dismiss"\|"hide"\|"delete"}` — 신고 닫기/대상 숨김/대상 삭제(같은 대상의 다른 미처리 신고도 함께 정리) |
+| `GET /api/admin/questions?status=all\|active\|hidden\|deleted&search=` | 질문 목록·검색(질문/선택지/메모) |
+| `POST /api/admin/questions/:id/hide` · `/restore` · `DELETE /api/admin/questions/:id` | 숨김·복구·삭제(소프트 삭제, 되살릴 수 없음) |
+| `GET /api/admin/comments?status=all\|visible\|hidden&search=` | 댓글 목록·검색 |
+| `POST /api/admin/comments/:id/hide` · `/restore` · `DELETE /api/admin/comments/:id` | 댓글 숨김·복구·삭제 |
+
+`POST /api/admin/login`(과 로그아웃)을 뺀 모든 `/api/admin/*`는 세션 쿠키가 없거나 위조·만료면 **401**을 돌려준다.
+
+### 9-3. 화면
+
+- 로그인 화면(아이디·비밀번호) → 로그인 후 대시보드(요약 카드 4개 + **신고 관리 / 질문·후기 관리 / 댓글 관리** 탭).
+- 신고 탭: 미처리·처리됨·전체 필터, 대상 본문과 신고 사유를 함께 보여주고 `숨기기 / 삭제 / 신고 무시`를 한 번에 처리.
+- 질문 탭: 전체·공개·숨김·삭제 필터와 검색, `숨기기 / 복구 / 삭제`.
+- 댓글 탭: 전체·공개·숨김 필터와 검색, `숨기기 / 복구 / 삭제`.
+- 파괴적 동작(질문·댓글 삭제)은 브라우저 확인창을 한 번 거친다. 390px 모바일에서도 가로 스크롤 없이 동작.
+
+---
+
+## 10. 배포 절차
+
+### 10-1. Cloudflare D1
 
 ```bash
 cd work/pick-community
@@ -211,7 +256,7 @@ npx wrangler d1 execute pick-community-db --remote --file schema.sql
 npx wrangler d1 execute pick-community-db --remote --file seed.sql
 ```
 
-### 9-2. Cloudflare Turnstile
+### 10-2. Cloudflare Turnstile
 
 1. Cloudflare Dashboard → Turnstile → 사이트 추가 (`pick.1yeol.com`, `pick-community.pages.dev`).
 2. Pages 프로젝트 환경변수(Production):
@@ -219,7 +264,7 @@ npx wrangler d1 execute pick-community-db --remote --file seed.sql
    - `TURNSTILE_SECRET_KEY` = 비밀 키 (Secret으로 저장)
 3. 로컬은 키가 없으면 자동 비활성, 배포 후 `/api/config`의 `turnstileEnabled:true` 확인.
 
-### 9-3. GitHub → Cloudflare Pages
+### 10-3. GitHub → Cloudflare Pages
 
 ```bash
 gh repo create stst12345/pick-community --public --source=. --remote=origin --push
@@ -233,18 +278,18 @@ Cloudflare Pages 프로젝트 생성:
 - D1 binding: `DB` → `pick-community-db` (Production·Preview 모두)
 - 환경변수: `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`
 
-### 9-4. 도메인 연결
+### 10-4. 도메인 연결
 
 - Cloudflare `1yeol.com` DNS에 `pick` CNAME → `<project>.pages.dev` (Proxied)
 - Pages Custom domain에 `pick.1yeol.com` 추가 → SSL 활성 → `https://pick.1yeol.com/` HTTP 200 확인.
 
-### 9-5. 애드센스 실슬롯 발급
+### 10-5. 애드센스 실슬롯 발급
 
 1. AdSense → 광고 → 광고 단위에서 3종 발급: 디스플레이(반응형), 인아티클, 멀티플렉스.
 2. `public/index.html`의 `window.PICK_CONFIG.adsense`에 3개 ID 입력 + `enabled: true`.
 3. 배포 후 3곳에서 광고 요청·송출 확인. (placeholder 상태에서는 요청 없음)
 
-### 9-6. 배포 후 스모크 체크
+### 10-6. 배포 후 스모크 체크
 
 ```bash
 curl -i https://pick.1yeol.com/api/health
@@ -255,7 +300,7 @@ curl -s "https://pick.1yeol.com/api/questions" | head
 
 ---
 
-## 10. 승인 요청 시 함께 볼 항목
+## 11. 승인 요청 시 함께 볼 항목
 
 - 예정 도메인: `pick.1yeol.com`, GitHub 저장소 이름 예시 `stst12345/pick-community`
 - 예상 비용: Cloudflare Pages/Workers/D1/Turnstile 무료 한도 내 **0원** (D1 무료: 일일 읽기 500만 행·쓰기 10만 행 수준, 이 서비스 규모에서 충분)
@@ -264,11 +309,11 @@ curl -s "https://pick.1yeol.com/api/questions" | head
 
 ---
 
-## 11. 알려진 한계 / 후속 아이디어
+## 12. 알려진 한계 / 후속 아이디어
 
 - 실제 D1 원격 실행·Turnstile 실키 검증·AdSense 송출은 **승인 후 배포 시점에** 확인해야 한다(현재는 로컬 SQLite 에뮬레이션 + JS 문법/헬퍼 테스트).
 - 질문 비밀번호를 잊으면 질문자 본인이 수정·삭제할 수 없다(운영자 DB에서만 처리). 비밀번호 재설정용 이메일을 받지 않는 것은 개인정보 최소화 설계의 결과.
 - 4자리 비밀번호는 질문 단위 소유권 확인용이며 계정 비밀번호가 아니다. 운영 규모가 커지면 무차별 대입 방지(시도 제한) 또는 6자리 확대를 고려할 수 있다.
-- 신고는 접수·중복 방지·DB 저장까지 구현되어 있고, 운영자 검토 UI(숨김/삭제 처리)는 아직 없다. 초기 운영에서는 `reports` 테이블 조회 + D1 쿼리로 처리한다.
+- 신고 처리는 `/admin` 관리자 페이지에서 숨김·삭제·무시로 끝낼 수 있다. 관리자 계정은 1개(공용 아이디·비밀번호)이므로, 운영자가 늘면 계정 분리와 감사 로그를 고려한다.
 - 씨앗 질문 28개는 2026-12-17 커뮤니티 논의 주제를 바탕으로 새로 쓴 예시이며, 실제 커뮤니티 글 인용·복제가 아니다. 출처 링크는 `docs/seed-research.md`.
 - 모바일·데스크톱 모두 의존성 0, 빌드 단계 없음. 이미지 최적화는 `og-image.png` 하나뿐.
